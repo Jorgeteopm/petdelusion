@@ -2,6 +2,7 @@
 
 use crate::animations::{AnimationCommand, Animations, animation_names};
 use crate::autostart;
+use crate::behavior::Behavior;
 use crate::pet::{Characters, ShowCharacter, character_names};
 use crate::win32::{self, MenuItem};
 use bevy::prelude::*;
@@ -22,25 +23,34 @@ enum MenuChoice {
     Character(ShowCharacter),
     Animation(AnimationCommand),
     ImportAnimation,
+    ToggleWalks,
+    ToggleTricks,
     ToggleAutostart,
     Quit,
 }
 
 /// Respuesta pendiente del menú abierto, si hay uno.
 #[derive(Resource, Default)]
-struct OpenMenu(Option<Mutex<Receiver<MenuChoice>>>);
+pub struct OpenMenu(Option<Mutex<Receiver<MenuChoice>>>);
+
+impl OpenMenu {
+    pub fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// El menú corre en su propio hilo para que el personaje no se congele.
 fn open_menu(
     buttons: Res<ButtonInput<MouseButton>>,
     characters: Res<Characters>,
     animations: Res<Animations>,
+    behavior: Res<Behavior>,
     mut menu: ResMut<OpenMenu>,
 ) {
     if !buttons.just_released(MouseButton::Right) || menu.0.is_some() {
         return;
     }
-    let items = menu_items(&characters, &animations);
+    let items = menu_items(&characters, &animations, &behavior);
     let (sender, receiver) = channel();
     menu.0 = Some(Mutex::new(receiver));
     std::thread::spawn(move || {
@@ -63,6 +73,7 @@ fn read_menu(
     mut menu: ResMut<OpenMenu>,
     mut characters: MessageWriter<ShowCharacter>,
     mut animations: MessageWriter<AnimationCommand>,
+    mut behavior: ResMut<Behavior>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(receiver) = menu.0.as_mut() else {
@@ -77,6 +88,8 @@ fn read_menu(
         Ok(MenuChoice::Character(request)) => {
             characters.write(request);
         }
+        Ok(MenuChoice::ToggleWalks) => behavior.walks = !behavior.walks,
+        Ok(MenuChoice::ToggleTricks) => behavior.tricks = !behavior.tricks,
         Ok(MenuChoice::ToggleAutostart) => {
             if let Err(error) = autostart::toggle() {
                 win32::show_warning(format!(
@@ -95,7 +108,11 @@ fn read_menu(
     menu.0 = None;
 }
 
-fn menu_items(characters: &Characters, animations: &Animations) -> Vec<MenuItem<MenuChoice>> {
+fn menu_items(
+    characters: &Characters,
+    animations: &Animations,
+    behavior: &Behavior,
+) -> Vec<MenuItem<MenuChoice>> {
     let action = |label: &str, checked, value| MenuItem::Action {
         label: label.into(),
         checked,
@@ -152,6 +169,16 @@ fn menu_items(characters: &Characters, animations: &Animations) -> Vec<MenuItem<
             MenuChoice::Animation(AnimationCommand::ToggleRepeat),
         ),
         MenuItem::Separator,
+        action(
+            "Pasear por la pantalla",
+            behavior.walks,
+            MenuChoice::ToggleWalks,
+        ),
+        action(
+            "Cambiar de animación solo",
+            behavior.tricks,
+            MenuChoice::ToggleTricks,
+        ),
         action(
             "Iniciar con Windows",
             autostart::is_enabled(),

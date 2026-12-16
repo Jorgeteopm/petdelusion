@@ -3,6 +3,7 @@
 
 mod animations;
 mod autostart;
+mod behavior;
 mod click_through;
 mod desktop_window;
 mod files;
@@ -34,6 +35,7 @@ fn main() -> AppExit {
             pet::PetPlugin,
             animations::AnimationsPlugin,
             menu::MenuPlugin,
+            behavior::BehaviorPlugin,
             settings::SettingsPlugin,
         ))
         .run()

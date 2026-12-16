@@ -21,6 +21,10 @@ Hecha en Rust con [Bevy](https://bevy.org) y
 | Soltar un `.vrma` encima | Importa la animación |
 | `Esc` | Cierra la app |
 
+Cada pocos minutos da un paseo por la pantalla. Si nadie interactúa con él durante
+un rato, cambia a una animación al azar y se queda en ella. Ambas cosas se pueden
+apagar desde el menú.
+
 Los clics fuera de la silueta pasan a la ventana de atrás. La app recuerda el
 personaje, la animación, el tamaño y la posición.
 

@@ -11,7 +11,7 @@ use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy_vrm1::prelude::*;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
 const FOLDER: &str = "models";
@@ -23,6 +23,15 @@ const FOOT_ROOM: f32 = 0.08;
 /// Ángulo con el que los brazos bajan desde la pose en T.
 const ARM_DROP: f32 = 1.25;
 const BREATH_SECONDS: f32 = 4.0;
+/// Al caminar: cuánto gira hacia un lado, pasos por segundo y amplitud de cada gesto.
+const WALK_TURN: f32 = 1.0;
+const STEPS_PER_SECOND: f32 = 2.6;
+const LEG_SWING: f32 = 0.6;
+const ARM_SWING: f32 = 0.35;
+const WADDLE: f32 = 0.07;
+const BOUNCE: f32 = 0.012;
+/// Rapidez con la que gira y empieza o deja de caminar.
+const GAIT_RATE: f32 = 6.0;
 /// Duración de la mezcla al cambiar de animación o repetirla.
 const BLEND_SECONDS: f32 = 0.35;
 
@@ -31,6 +40,7 @@ pub struct PetPlugin;
 impl Plugin for PetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Characters>()
+            .init_resource::<Gait>()
             .add_message::<ShowCharacter>()
             .add_systems(Startup, (spawn_stage, load_first_character))
             .add_systems(
@@ -40,6 +50,7 @@ impl Plugin for PetPlugin {
                     swap_when_loaded,
                     frame_pet,
                     collect_bones,
+                    update_gait,
                     idle_pose,
                 )
                     .chain(),
@@ -56,6 +67,30 @@ impl Plugin for PetPlugin {
 /// El personaje que está en pantalla.
 #[derive(Component)]
 pub struct Pet;
+
+/// La forma de caminar. `behavior` decide la dirección y el cuerpo la sigue.
+#[derive(Resource, Default)]
+pub struct Gait {
+    /// -1 hacia la izquierda, 1 hacia la derecha y 0 si está quieto.
+    pub direction: f32,
+    /// La dirección suavizada: también indica cuánto se nota la caminata.
+    facing: f32,
+    phase: f32,
+}
+
+impl Gait {
+    /// De 0, quieto, a 1, caminando con todo el cuerpo hacia donde va.
+    pub fn effort(&self) -> f32 {
+        (self.facing * self.direction).clamp(0.0, 1.0)
+    }
+}
+
+fn update_gait(time: Res<Time>, mut gait: ResMut<Gait>) {
+    let target = gait.direction;
+    gait.facing
+        .smooth_nudge(&target, GAIT_RATE, time.delta_secs());
+    gait.phase = (gait.phase + time.delta_secs() * STEPS_PER_SECOND * PI) % TAU;
+}
 
 /// Pide cambiar al personaje `assets/models/<nombre>.vrm`.
 #[derive(Message, Clone)]
@@ -259,10 +294,11 @@ fn collect_bones(
     }
 }
 
-/// Brazos relajados y una respiración suave. Es la pose base de cada cuadro: si
+/// Brazos relajados, una respiración suave y, si toca, la caminata. Es la pose base de cada cuadro: si
 /// hay una animación, esta la reemplaza en los huesos que mueve.
 fn idle_pose(
     time: Res<Time>,
+    gait: Res<Gait>,
     mut bones: Query<
         (
             &VrmBone,
@@ -275,11 +311,25 @@ fn idle_pose(
 ) {
     let breath = (time.elapsed_secs() * TAU / BREATH_SECONDS).sin();
     let arm = ARM_DROP - 0.02 * breath;
+    let amount = gait.facing.abs();
+    let stride = gait.phase.sin() * amount;
+    let bounce = gait.phase.cos().abs() * BOUNCE * amount;
     for (bone, mut transform, rest, rest_global) in &mut bones {
         // El modelo mira hacia +Z, así que su lado izquierdo queda en +X.
         let rotation = match bone.0.as_str() {
-            "leftUpperArm" => Quat::from_rotation_z(-arm),
-            "rightUpperArm" => Quat::from_rotation_z(arm),
+            "hips" => {
+                Quat::from_rotation_y(WALK_TURN * gait.facing)
+                    * Quat::from_rotation_z(WADDLE * stride)
+            }
+            // Cada brazo acompaña a la pierna contraria.
+            "leftUpperLeg" => Quat::from_rotation_x(-LEG_SWING * stride),
+            "rightUpperLeg" => Quat::from_rotation_x(LEG_SWING * stride),
+            "leftUpperArm" => {
+                Quat::from_rotation_x(ARM_SWING * stride) * Quat::from_rotation_z(-arm)
+            }
+            "rightUpperArm" => {
+                Quat::from_rotation_x(-ARM_SWING * stride) * Quat::from_rotation_z(arm)
+            }
             "chest" => Quat::from_rotation_x(-0.015 * breath),
             "head" => Quat::from_rotation_x(0.01 * breath),
             _ => Quat::IDENTITY,
@@ -288,6 +338,10 @@ fn idle_pose(
         let global = rest_global.rotation();
         *transform = rest.0;
         transform.rotation *= global.inverse() * rotation * global;
+        if bone.0 == "hips" {
+            let parent = global * rest.rotation.inverse();
+            transform.translation += parent.inverse() * Vec3::Y * bounce;
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Recuerda cómo quedó la mascota entre una sesión y otra.
 
 use crate::animations::Animations;
+use crate::behavior::Behavior;
 use crate::desktop_window;
 use crate::pet::Characters;
 use crate::win32;
@@ -32,6 +33,10 @@ pub struct Settings {
     pub character: String,
     pub animation: Option<String>,
     pub repeat: bool,
+    /// Pasea por la pantalla de vez en cuando.
+    pub walks: bool,
+    /// Cambia de animación por su cuenta cuando nadie interactúa.
+    pub tricks: bool,
     /// Alto de la ventana, en píxeles lógicos.
     pub height: f32,
     /// Punto del escritorio donde están los pies, en píxeles físicos.
@@ -44,6 +49,8 @@ impl Default for Settings {
             character: "bryan".into(),
             animation: None,
             repeat: true,
+            walks: true,
+            tricks: true,
             height: desktop_window::DEFAULT_HEIGHT,
             feet: None,
         }
@@ -92,6 +99,7 @@ fn save_changes(
     mut saved: ResMut<Settings>,
     characters: Res<Characters>,
     animations: Res<Animations>,
+    behavior: Res<Behavior>,
     window: Single<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
 ) {
     let (window, handle) = *window;
@@ -100,12 +108,15 @@ fn save_changes(
         character: characters.chosen().unwrap_or(&saved.character).to_owned(),
         animation: animations.current().map(ToOwned::to_owned),
         repeat: animations.repeat,
+        walks: behavior.walks,
+        tricks: behavior.tricks,
         height: window.height(),
         feet: win32::window_origin(handle)
             .map(|origin| origin + IVec2::new(size.x / 2, size.y))
             .or(saved.feet),
     };
-    if current == *saved {
+    // Durante un paseo la posición cambia sin parar: se guarda al terminar.
+    if current == *saved || behavior.is_walking() {
         return;
     }
     if let Some(path) = file()
@@ -133,6 +144,8 @@ mod tests {
             character: "leon9".into(),
             animation: Some("samba".into()),
             repeat: false,
+            walks: false,
+            tricks: true,
             height: 512.5,
             feet: Some(IVec2::new(-300, 900)),
         };

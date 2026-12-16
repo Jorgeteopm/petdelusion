@@ -34,6 +34,9 @@ impl Plugin for AnimationsPlugin {
 pub enum AnimationCommand {
     Play(String),
     Rest,
+    /// La detiene un momento, sin olvidarla, hasta que llegue `Resume`.
+    Pause,
+    Resume,
     ToggleRepeat,
     Import(PathBuf),
 }
@@ -42,6 +45,7 @@ pub enum AnimationCommand {
 pub struct Animations {
     pub repeat: bool,
     current: Option<String>,
+    paused: bool,
     /// Las ya pedidas quedan en memoria para volver a usarlas al instante.
     loaded: HashMap<String, LoadedAnimation>,
 }
@@ -57,6 +61,7 @@ impl FromWorld for Animations {
         Self {
             repeat: settings.repeat,
             current: settings.animation.clone(),
+            paused: false,
             loaded: HashMap::default(),
         }
     }
@@ -136,6 +141,20 @@ fn run_commands(
                 )),
             },
             AnimationCommand::Rest => stop_current(&mut commands, &mut animations),
+            AnimationCommand::Pause => {
+                let current = animations.current.clone();
+                stop_current(&mut commands, &mut animations);
+                animations.current = current;
+                animations.paused = true;
+            }
+            AnimationCommand::Resume => {
+                if animations.paused
+                    && let Some(name) = animations.current.clone()
+                {
+                    play(&mut commands, &mut animations, &assets, pet, &name);
+                }
+                animations.paused = false;
+            }
             AnimationCommand::ToggleRepeat => {
                 animations.repeat = !animations.repeat;
                 let mode = animations.repeat_mode();
@@ -168,6 +187,7 @@ fn play(
     name: &str,
 ) {
     stop_current(commands, animations);
+    animations.paused = false;
     animations.current = Some(name.into());
     let Some(pet) = pet else {
         return; // `restart_on_new_pet` la iniciará cuando haya personaje.
@@ -206,13 +226,8 @@ fn restart_on_new_pet(
 ) {
     animations.loaded.clear();
     if let Some(name) = animations.current.take() {
-        play(
-            &mut commands,
-            &mut animations,
-            &assets,
-            Some(event.entity),
-            &name,
-        );
+        let pet = Some(event.entity);
+        play(&mut commands, &mut animations, &assets, pet, &name);
     }
 }
 
@@ -230,7 +245,7 @@ fn play_when_loaded(
     };
     animation.ready = true;
     let wanted = name.clone();
-    if animations.current() == Some(wanted.as_str()) {
+    if animations.current() == Some(wanted.as_str()) && !animations.paused {
         info!("Animación lista: {wanted}");
         commands.trigger(animations.play_event(event.vrma));
     }

@@ -2486,6 +2486,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_vrm1",
+ "fastrand",
  "raw-window-handle",
  "serde",
  "serde_json",
