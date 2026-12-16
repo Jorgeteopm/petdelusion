@@ -1,0 +1,327 @@
+//! Carga del personaje, encuadre de la cámara, pose de reposo y mezcla de poses.
+
+use crate::files;
+use crate::settings::Settings;
+use crate::win32;
+use bevy::animation::graph::AnimationNodeIndex;
+use bevy::app::AnimationSystems;
+use bevy::asset::{AssetPath, LoadState};
+use bevy::camera::primitives::Aabb;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::gltf::Gltf;
+use bevy::prelude::*;
+use bevy_vrm1::prelude::*;
+use std::f32::consts::TAU;
+use std::path::Path;
+
+const FOLDER: &str = "models";
+const EXTENSION: &str = "vrm";
+const FOV: f32 = 0.35;
+/// Espacio visible sobre la cabeza y bajo los pies, en proporción a la altura.
+const HEAD_ROOM: f32 = 0.35;
+const FOOT_ROOM: f32 = 0.08;
+/// Ángulo con el que los brazos bajan desde la pose en T.
+const ARM_DROP: f32 = 1.25;
+const BREATH_SECONDS: f32 = 4.0;
+/// Duración de la mezcla al cambiar de animación o repetirla.
+const BLEND_SECONDS: f32 = 0.35;
+
+pub struct PetPlugin;
+
+impl Plugin for PetPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Characters>()
+            .add_message::<ShowCharacter>()
+            .add_systems(Startup, (spawn_stage, load_first_character))
+            .add_systems(
+                Update,
+                (
+                    load_requested_character,
+                    swap_when_loaded,
+                    frame_pet,
+                    collect_bones,
+                    idle_pose,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                blend_poses
+                    .after(AnimationSystems)
+                    .before(VrmSystemSets::Constraints),
+            );
+    }
+}
+
+/// El personaje que está en pantalla.
+#[derive(Component)]
+pub struct Pet;
+
+/// Pide cambiar al personaje `assets/models/<nombre>.vrm`.
+#[derive(Message, Clone)]
+pub struct ShowCharacter(pub String);
+
+#[derive(Resource, Default)]
+pub struct Characters {
+    current: Option<String>,
+    /// El que se está cargando; el anterior sigue en pantalla mientras tanto.
+    loading: Option<(String, Handle<Gltf>)>,
+}
+
+impl Characters {
+    /// El último elegido, aunque todavía se esté cargando.
+    pub fn chosen(&self) -> Option<&str> {
+        let loading = self.loading.as_ref().map(|(name, _)| name);
+        loading.or(self.current.as_ref()).map(String::as_str)
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    fn load(&mut self, assets: &AssetServer, name: String) {
+        let path = Path::new(FOLDER).join(format!("{name}.{EXTENSION}"));
+        let model = assets.load(AssetPath::from_path_buf(path));
+        self.loading = Some((name, model));
+    }
+}
+
+/// Nombres de los personajes disponibles.
+pub fn character_names() -> Vec<String> {
+    files::names(&files::folder(FOLDER), EXTENSION)
+}
+
+/// El personaje ya está encuadrado en la ventana.
+#[derive(Component)]
+struct Framed;
+
+/// Un hueso del personaje, con las poses necesarias para mezclar.
+#[derive(Component)]
+struct PetBone {
+    /// La pose que se vio en el último cuadro, si ya hubo alguno.
+    shown: Option<Transform>,
+    /// La pose desde la que empezó la mezcla actual.
+    from: Transform,
+}
+
+fn spawn_stage(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: FOV,
+            ..default()
+        }),
+        // Conserva los colores originales del modelo.
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Transform::from_xyz(0.0, 0.9, 5.5),
+    ));
+    commands.spawn((
+        DirectionalLight::default(),
+        Transform::from_xyz(1.0, 2.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+/// Carga el último personaje usado o, si ya no está, el primero que haya.
+fn load_first_character(
+    mut characters: ResMut<Characters>,
+    settings: Res<Settings>,
+    assets: Res<AssetServer>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let names = character_names();
+    let name = if names.contains(&settings.character) {
+        Some(&settings.character)
+    } else {
+        names.first()
+    };
+    match name {
+        Some(name) => characters.load(&assets, name.clone()),
+        None => {
+            win32::show_warning_and_wait(&format!(
+                "No hay personajes .vrm en:\n{}",
+                files::folder(FOLDER).display()
+            ));
+            exit.write(AppExit::error());
+        }
+    }
+}
+
+fn load_requested_character(
+    mut requests: MessageReader<ShowCharacter>,
+    mut characters: ResMut<Characters>,
+    assets: Res<AssetServer>,
+) {
+    let Some(ShowCharacter(name)) = requests.read().last() else {
+        return;
+    };
+    if characters.current.as_ref() == Some(name) {
+        characters.loading = None;
+    } else {
+        characters.load(&assets, name.clone());
+    }
+}
+
+/// Cambia al personaje nuevo cuando ya está completo en memoria.
+fn swap_when_loaded(
+    mut commands: Commands,
+    mut characters: ResMut<Characters>,
+    assets: Res<AssetServer>,
+    pets: Query<Entity, With<Pet>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some((name, model)) = characters.loading.as_ref() else {
+        return;
+    };
+    if let LoadState::Failed(error) = assets.load_state(model) {
+        let message = format!("No se pudo cargar a «{name}».\n\n{error}");
+        characters.loading = None;
+        if characters.current.is_some() {
+            win32::show_warning(message);
+        } else {
+            // Sin personaje no hay dónde hacer clic para salir.
+            win32::show_warning_and_wait(&message);
+            exit.write(AppExit::error());
+        }
+        return;
+    }
+    if !assets.is_loaded_with_dependencies(model) {
+        return;
+    }
+    for pet in &pets {
+        commands.entity(pet).despawn();
+    }
+    if let Some((name, model)) = characters.loading.take() {
+        commands.spawn((
+            Pet,
+            VrmHandle(model),
+            LookAt::Cursor,
+            // Se muestra cuando ya está encuadrado y en pose.
+            Visibility::Hidden,
+        ));
+        characters.current = Some(name);
+    }
+}
+
+/// Ajusta la cámara al tamaño real del modelo, que varía entre personajes.
+fn frame_pet(
+    mut commands: Commands,
+    pets: Query<Entity, (With<Pet>, With<Initialized>, Without<Framed>)>,
+    children: Query<&Children>,
+    meshes: Query<(&Aabb, &GlobalTransform)>,
+    mut camera: Single<&mut Transform, With<Camera3d>>,
+) {
+    for pet in &pets {
+        let corners = meshes
+            .iter_many(children.iter_descendants(pet))
+            .flatten()
+            .flat_map(|(aabb, transform)| {
+                let (low, high) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
+                (0..8).map(move |corner| {
+                    let pick = BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0);
+                    transform.transform_point(Vec3::select(pick, high, low))
+                })
+            });
+        let Some((low, high)) = corners.fold(None, |bounds, point| {
+            let (low, high) = bounds.unwrap_or((point, point));
+            Some((low.min(point), high.max(point)))
+        }) else {
+            continue; // Las mallas aún no tienen límites calculados.
+        };
+        let height = high.y - low.y;
+        let bottom = low.y - height * FOOT_ROOM;
+        let top = high.y + height * HEAD_ROOM;
+        let distance = (top - bottom) * 0.5 / (FOV * 0.5).tan();
+        // Se mide desde la cara frontal, que es la que más espacio ocupa en pantalla.
+        camera.translation = Vec3::new(
+            (low.x + high.x) * 0.5,
+            (top + bottom) * 0.5,
+            high.z + distance,
+        );
+        info!("Personaje listo: {height:.2} m de alto");
+        commands.entity(pet).insert((Framed, Visibility::Inherited));
+    }
+}
+
+fn collect_bones(
+    mut commands: Commands,
+    pets: Query<Entity, (With<Pet>, Added<Framed>)>,
+    children: Query<&Children>,
+    bones: Query<(Entity, &Transform), With<VrmBone>>,
+) {
+    for pet in &pets {
+        for (bone, pose) in bones.iter_many(children.iter_descendants(pet)).flatten() {
+            commands.entity(bone).insert(PetBone {
+                shown: None,
+                from: *pose,
+            });
+        }
+    }
+}
+
+/// Brazos relajados y una respiración suave. Es la pose base de cada cuadro: si
+/// hay una animación, esta la reemplaza en los huesos que mueve.
+fn idle_pose(
+    time: Res<Time>,
+    mut bones: Query<
+        (
+            &VrmBone,
+            &mut Transform,
+            &RestTransform,
+            &RestGlobalTransform,
+        ),
+        With<PetBone>,
+    >,
+) {
+    let breath = (time.elapsed_secs() * TAU / BREATH_SECONDS).sin();
+    let arm = ARM_DROP - 0.02 * breath;
+    for (bone, mut transform, rest, rest_global) in &mut bones {
+        // El modelo mira hacia +Z, así que su lado izquierdo queda en +X.
+        let rotation = match bone.0.as_str() {
+            "leftUpperArm" => Quat::from_rotation_z(-arm),
+            "rightUpperArm" => Quat::from_rotation_z(arm),
+            "chest" => Quat::from_rotation_x(-0.015 * breath),
+            "head" => Quat::from_rotation_x(0.01 * breath),
+            _ => Quat::IDENTITY,
+        };
+        // Las rotaciones se expresan en el espacio del modelo, no en el del hueso.
+        let global = rest_global.rotation();
+        *transform = rest.0;
+        transform.rotation *= global.inverse() * rotation * global;
+    }
+}
+
+/// Suaviza los saltos: al empezar, terminar o repetir una animación, parte de la
+/// última pose que se vio y se acerca poco a poco a la nueva.
+fn blend_poses(
+    time: Res<Time>,
+    players: Query<&AnimationPlayer, With<AnimationTransitions>>,
+    mut bones: Query<(&mut Transform, &mut PetBone)>,
+    mut playing: Local<Vec<(AnimationNodeIndex, u32)>>,
+    mut elapsed: Local<f32>,
+) {
+    let now: Vec<_> = players
+        .iter()
+        .flat_map(|player| player.playing_animations())
+        .map(|(node, animation)| (*node, animation.completions()))
+        .collect();
+    let changed = now != *playing;
+    if changed {
+        *playing = now;
+        *elapsed = 0.0;
+    }
+    *elapsed += time.delta_secs();
+    let progress = EaseFunction::SmoothStep.sample_clamped(*elapsed / BLEND_SECONDS);
+
+    for (mut pose, mut bone) in &mut bones {
+        // Un hueso recién cargado empieza en la pose actual, no en la pose en T.
+        if changed || bone.shown.is_none() {
+            bone.from = bone.shown.unwrap_or(*pose);
+        }
+        if progress < 1.0 {
+            pose.translation = bone.from.translation.lerp(pose.translation, progress);
+            pose.rotation = bone.from.rotation.slerp(pose.rotation, progress);
+        }
+        bone.shown = Some(*pose);
+    }
+}
