@@ -4,6 +4,7 @@ use crate::animations::{AnimationCommand, Animations, animation_names};
 use crate::autostart;
 use crate::behavior::Behavior;
 use crate::pet::{Characters, ShowCharacter, character_names};
+use crate::voice::{SaySomething, Voice, phrase_names};
 use crate::win32::{self, MenuItem};
 use bevy::prelude::*;
 use std::sync::Mutex;
@@ -23,8 +24,11 @@ enum MenuChoice {
     Character(ShowCharacter),
     Animation(AnimationCommand),
     ImportAnimation,
+    ToggleStay,
     ToggleWalks,
     ToggleTricks,
+    ToggleTalks,
+    SaySomething,
     ToggleAutostart,
     Quit,
 }
@@ -45,12 +49,13 @@ fn open_menu(
     characters: Res<Characters>,
     animations: Res<Animations>,
     behavior: Res<Behavior>,
+    voice: Res<Voice>,
     mut menu: ResMut<OpenMenu>,
 ) {
     if !buttons.just_released(MouseButton::Right) || menu.0.is_some() {
         return;
     }
-    let items = menu_items(&characters, &animations, &behavior);
+    let items = menu_items(&characters, &animations, &behavior, &voice);
     let (sender, receiver) = channel();
     menu.0 = Some(Mutex::new(receiver));
     std::thread::spawn(move || {
@@ -74,6 +79,8 @@ fn read_menu(
     mut characters: MessageWriter<ShowCharacter>,
     mut animations: MessageWriter<AnimationCommand>,
     mut behavior: ResMut<Behavior>,
+    mut voice: ResMut<Voice>,
+    mut phrases: MessageWriter<SaySomething>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(receiver) = menu.0.as_mut() else {
@@ -88,8 +95,18 @@ fn read_menu(
         Ok(MenuChoice::Character(request)) => {
             characters.write(request);
         }
+        Ok(MenuChoice::ToggleStay) => {
+            behavior.stays = !behavior.stays;
+            if behavior.stays {
+                animations.write(AnimationCommand::Rest);
+            }
+        }
         Ok(MenuChoice::ToggleWalks) => behavior.walks = !behavior.walks,
         Ok(MenuChoice::ToggleTricks) => behavior.tricks = !behavior.tricks,
+        Ok(MenuChoice::ToggleTalks) => voice.talks = !voice.talks,
+        Ok(MenuChoice::SaySomething) => {
+            phrases.write(SaySomething);
+        }
         Ok(MenuChoice::ToggleAutostart) => {
             if let Err(error) = autostart::toggle() {
                 win32::show_warning(format!(
@@ -112,6 +129,7 @@ fn menu_items(
     characters: &Characters,
     animations: &Animations,
     behavior: &Behavior,
+    voice: &Voice,
 ) -> Vec<MenuItem<MenuChoice>> {
     let action = |label: &str, checked, value| MenuItem::Action {
         label: label.into(),
@@ -149,7 +167,7 @@ fn menu_items(
         })
         .collect();
 
-    vec![
+    let mut items = vec![
         MenuItem::Submenu {
             label: "Personajes".into(),
             items: cast,
@@ -163,6 +181,7 @@ fn menu_items(
             current.is_none(),
             MenuChoice::Animation(AnimationCommand::Rest),
         ),
+        action("Forzar reposo", behavior.stays, MenuChoice::ToggleStay),
         action(
             "Repetir animación",
             animations.repeat,
@@ -179,13 +198,28 @@ fn menu_items(
             behavior.tricks,
             MenuChoice::ToggleTricks,
         ),
+    ];
+    // Solo los personajes que tienen frases pueden hablar.
+    if chosen.is_some_and(|name| !phrase_names(name).is_empty()) {
+        items.extend([
+            action(
+                "Hablar de vez en cuando",
+                voice.talks,
+                MenuChoice::ToggleTalks,
+            ),
+            action("Decir algo ahora", false, MenuChoice::SaySomething),
+        ]);
+    }
+    items.extend([
+        MenuItem::Separator,
         action(
             "Iniciar con Windows",
             autostart::is_enabled(),
             MenuChoice::ToggleAutostart,
         ),
         action("Salir", false, MenuChoice::Quit),
-    ]
+    ]);
+    items
 }
 
 /// `wave-with-both-hands` → `Wave with both hands`

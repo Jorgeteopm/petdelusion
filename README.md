@@ -22,8 +22,14 @@ Hecha en Rust con [Bevy](https://bevy.org) y
 | `Esc` | Cierra la app |
 
 Cada pocos minutos da un paseo por la pantalla. Si nadie interactúa con él durante
-un rato, cambia a una animación al azar y se queda en ella. Ambas cosas se pueden
-apagar desde el menú.
+un rato, empieza a cambiar de animación al azar cada 40 segundos. Ambas cosas se
+pueden apagar desde el menú.
+
+En reposo sigue el cursor con la mirada por todo el escritorio. **Forzar reposo**, en
+el menú, lo deja así en su sitio hasta que se desactive o se elija una animación.
+
+También puede hablar: si hay audios `.wav` (PCM de 16 bits) en
+`assets\phrases\<personaje>`, dice uno al azar cada cierto tiempo.
 
 Los clics fuera de la silueta pasan a la ventana de atrás. La app recuerda el
 personaje, la animación, el tamaño y la posición.

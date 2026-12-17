@@ -14,6 +14,8 @@ use std::ops::Range;
 const WALK_EVERY: Range<f32> = 60.0..180.0;
 /// Segundos sin interacción antes de cambiar de animación.
 const TRICK_AFTER: Range<f32> = 120.0..240.0;
+/// Segundos entre una animación y la siguiente mientras sigue sin haber interacción.
+const NEXT_TRICK_AFTER: f32 = 40.0;
 
 // Medidas en proporción al alto de la ventana, para que valgan a cualquier tamaño.
 const SPEED: f32 = 0.11;
@@ -34,10 +36,10 @@ impl Plugin for BehaviorPlugin {
 pub struct Behavior {
     pub walks: bool,
     pub tricks: bool,
+    /// Reposo forzado: no pasea ni cambia de animación por su cuenta.
+    pub stays: bool,
     until_walk: f32,
-    /// Vacío si ya cambió: se queda en esa animación hasta que alguien interactúe
-    /// y vuelva a dejarlo solo.
-    until_trick: Option<f32>,
+    until_trick: f32,
     walk: Option<Walk>,
 }
 
@@ -54,8 +56,9 @@ impl FromWorld for Behavior {
         Self {
             walks: settings.walks,
             tricks: settings.tricks,
+            stays: settings.stays,
             until_walk: random(WALK_EVERY),
-            until_trick: Some(random(TRICK_AFTER)),
+            until_trick: random(TRICK_AFTER),
             walk: None,
         }
     }
@@ -67,10 +70,12 @@ impl Behavior {
     }
 }
 
-/// Cualquier interacción lo detiene y reinicia la espera.
+/// Cualquier interacción lo detiene y reinicia la espera. Pedirle una animación lo
+/// saca del reposo forzado.
 fn notice_user(
     buttons: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
+    mut requests: MessageReader<AnimationCommand>,
     menu: Res<OpenMenu>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     mut behavior: ResMut<Behavior>,
@@ -79,10 +84,19 @@ fn notice_user(
     let touched = scrolled || menu.is_open() || buttons.get_pressed().next().is_some();
     if touched {
         behavior.until_walk = random(WALK_EVERY);
-        behavior.until_trick = Some(random(TRICK_AFTER));
+        behavior.until_trick = random(TRICK_AFTER);
+    }
+    let asked = requests.read().any(|request| {
+        matches!(
+            request,
+            AnimationCommand::Play(_) | AnimationCommand::Import(_)
+        )
+    });
+    if asked {
+        behavior.stays = false;
     }
     // `hit_test` indica que el cursor está sobre la silueta.
-    if touched || cursor.hit_test || !behavior.walks {
+    if touched || cursor.hit_test || !behavior.walks || behavior.stays {
         behavior.walk = None;
     }
 }
@@ -97,17 +111,15 @@ fn start_something(
     mut behavior: ResMut<Behavior>,
     mut commands: MessageWriter<AnimationCommand>,
 ) {
-    if menu.is_open() || behavior.is_walking() || pets.is_empty() {
+    if behavior.stays || menu.is_open() || behavior.is_walking() || pets.is_empty() {
         return;
     }
 
-    if behavior.tricks
-        && let Some(wait) = behavior.until_trick.as_mut()
-    {
-        *wait -= time.delta_secs();
-        if *wait <= 0.0 {
-            behavior.until_trick = None;
-            if let Some(trick) = pick_trick(animation_names(), animations.current()) {
+    if behavior.tricks {
+        behavior.until_trick -= time.delta_secs();
+        if behavior.until_trick <= 0.0 {
+            behavior.until_trick = NEXT_TRICK_AFTER;
+            if let Some(trick) = pick_other(animation_names(), animations.current()) {
                 info!("Cambia por su cuenta a: {trick}");
                 commands.write(AnimationCommand::Play(trick));
                 return;
@@ -186,12 +198,12 @@ fn walk(
     window.position = WindowPosition::At(corner);
 }
 
-fn random(range: Range<f32>) -> f32 {
+pub fn random(range: Range<f32>) -> f32 {
     range.start + fastrand::f32() * (range.end - range.start)
 }
 
 /// Elige al azar una distinta de la actual, salvo que sea la única.
-fn pick_trick(mut names: Vec<String>, current: Option<&str>) -> Option<String> {
+pub fn pick_other(mut names: Vec<String>, current: Option<&str>) -> Option<String> {
     if names.len() > 1 {
         names.retain(|name| Some(name.as_str()) != current);
     }
@@ -228,12 +240,12 @@ mod tests {
     fn tricks_change_the_current_animation() {
         let names = || vec!["a".to_owned(), "b".to_owned()];
         for _ in 0..20 {
-            assert_eq!(pick_trick(names(), Some("a")).as_deref(), Some("b"));
+            assert_eq!(pick_other(names(), Some("a")).as_deref(), Some("b"));
         }
         assert_eq!(
-            pick_trick(vec!["a".into()], Some("a")).as_deref(),
+            pick_other(vec!["a".into()], Some("a")).as_deref(),
             Some("a")
         );
-        assert_eq!(pick_trick(Vec::new(), None), None);
+        assert_eq!(pick_other(Vec::new(), None), None);
     }
 }

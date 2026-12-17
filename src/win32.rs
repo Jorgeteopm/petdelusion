@@ -4,9 +4,10 @@ use bevy::math::IVec2;
 use bevy::window::RawHandleWrapper;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
@@ -146,6 +147,18 @@ pub fn pick_animation_file() -> Option<PathBuf> {
     let accepted = unsafe { GetOpenFileNameW(&mut dialog) }.as_bool();
     let length = path.iter().position(|unit| *unit == 0)?;
     accepted.then(|| PathBuf::from(String::from_utf16_lossy(&path[..length])))
+}
+
+/// Reproduce un `.wav` sin esperar a que termine. Reemplaza al que esté sonando.
+pub fn play_sound(path: &Path) -> bool {
+    let flags = SND_FILENAME | SND_ASYNC | SND_NODEFAULT;
+    // SAFETY: Windows copia la ruta antes de volver.
+    unsafe { PlaySoundW(&HSTRING::from(path), None, flags) }.as_bool()
+}
+
+pub fn stop_sound() {
+    // SAFETY: una ruta nula solo detiene lo que esté sonando.
+    let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_ASYNC) };
 }
 
 /// Avisa de un problema sin detener al personaje.

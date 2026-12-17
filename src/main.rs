@@ -7,9 +7,11 @@ mod behavior;
 mod click_through;
 mod desktop_window;
 mod files;
+mod gaze;
 mod menu;
 mod pet;
 mod settings;
+mod voice;
 mod win32;
 
 use bevy::prelude::*;
@@ -33,9 +35,11 @@ fn main() -> AppExit {
             desktop_window::DesktopWindowPlugin,
             click_through::ClickThroughPlugin,
             pet::PetPlugin,
+            gaze::GazePlugin,
             animations::AnimationsPlugin,
             menu::MenuPlugin,
             behavior::BehaviorPlugin,
+            voice::VoicePlugin,
             settings::SettingsPlugin,
         ))
         .run()

@@ -4,6 +4,7 @@ use crate::animations::Animations;
 use crate::behavior::Behavior;
 use crate::desktop_window;
 use crate::pet::Characters;
+use crate::voice::Voice;
 use crate::win32;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
@@ -37,6 +38,10 @@ pub struct Settings {
     pub walks: bool,
     /// Cambia de animación por su cuenta cuando nadie interactúa.
     pub tricks: bool,
+    /// Se queda en reposo, sin pasear ni cambiar de animación.
+    pub stays: bool,
+    /// Dice una frase de vez en cuando.
+    pub talks: bool,
     /// Alto de la ventana, en píxeles lógicos.
     pub height: f32,
     /// Punto del escritorio donde están los pies, en píxeles físicos.
@@ -51,6 +56,8 @@ impl Default for Settings {
             repeat: true,
             walks: true,
             tricks: true,
+            stays: false,
+            talks: true,
             height: desktop_window::DEFAULT_HEIGHT,
             feet: None,
         }
@@ -67,6 +74,7 @@ impl Settings {
         }
         if let Some(animation) = arguments.next() {
             settings.animation = Some(animation);
+            settings.stays = false;
         }
         settings
     }
@@ -100,6 +108,7 @@ fn save_changes(
     characters: Res<Characters>,
     animations: Res<Animations>,
     behavior: Res<Behavior>,
+    voice: Res<Voice>,
     window: Single<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
 ) {
     let (window, handle) = *window;
@@ -110,6 +119,8 @@ fn save_changes(
         repeat: animations.repeat,
         walks: behavior.walks,
         tricks: behavior.tricks,
+        stays: behavior.stays,
+        talks: voice.talks,
         height: window.height(),
         feet: win32::window_origin(handle)
             .map(|origin| origin + IVec2::new(size.x / 2, size.y))
@@ -146,6 +157,8 @@ mod tests {
             repeat: false,
             walks: false,
             tricks: true,
+            stays: true,
+            talks: false,
             height: 512.5,
             feet: Some(IVec2::new(-300, 900)),
         };

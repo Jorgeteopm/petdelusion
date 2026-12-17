@@ -1,7 +1,9 @@
 //! Carga del personaje, encuadre de la cámara, pose de reposo y mezcla de poses.
 
 use crate::files;
+use crate::gaze::{self, CursorPoint};
 use crate::settings::Settings;
+use crate::voice::Voice;
 use crate::win32;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::app::AnimationSystems;
@@ -32,6 +34,10 @@ const WADDLE: f32 = 0.07;
 const BOUNCE: f32 = 0.012;
 /// Rapidez con la que gira y empieza o deja de caminar.
 const GAIT_RATE: f32 = 6.0;
+/// Al hablar: cuánto cabecea y se ladea con la voz.
+const TALK_NOD: f32 = 0.16;
+const TALK_TILT: f32 = 0.08;
+const TALK_TILT_SPEED: f32 = 5.0;
 /// Duración de la mezcla al cambiar de animación o repetirla.
 const BLEND_SECONDS: f32 = 0.35;
 
@@ -57,7 +63,8 @@ impl Plugin for PetPlugin {
             )
             .add_systems(
                 PostUpdate,
-                blend_poses
+                (blend_poses, gaze::look_pose, talk_pose)
+                    .chain()
                     .after(AnimationSystems)
                     .before(VrmSystemSets::Constraints),
             );
@@ -132,7 +139,7 @@ struct Framed;
 
 /// Un hueso del personaje, con las poses necesarias para mezclar.
 #[derive(Component)]
-struct PetBone {
+pub struct PetBone {
     /// La pose que se vio en el último cuadro, si ya hubo alguno.
     shown: Option<Transform>,
     /// La pose desde la que empezó la mezcla actual.
@@ -203,6 +210,7 @@ fn swap_when_loaded(
     mut characters: ResMut<Characters>,
     assets: Res<AssetServer>,
     pets: Query<Entity, With<Pet>>,
+    cursor: Single<Entity, With<CursorPoint>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some((name, model)) = characters.loading.as_ref() else {
@@ -230,7 +238,7 @@ fn swap_when_loaded(
         commands.spawn((
             Pet,
             VrmHandle(model),
-            LookAt::Cursor,
+            LookAt::Target(*cursor),
             // Se muestra cuando ya está encuadrado y en pose.
             Visibility::Hidden,
         ));
@@ -294,8 +302,8 @@ fn collect_bones(
     }
 }
 
-/// Brazos relajados, una respiración suave y, si toca, la caminata. Es la pose base de cada cuadro: si
-/// hay una animación, esta la reemplaza en los huesos que mueve.
+/// Brazos relajados, una respiración suave y, si toca, la caminata. Es la pose base
+/// de cada cuadro: si hay una animación, esta la reemplaza en los huesos que mueve.
 fn idle_pose(
     time: Res<Time>,
     gait: Res<Gait>,
@@ -334,13 +342,37 @@ fn idle_pose(
             "head" => Quat::from_rotation_x(0.01 * breath),
             _ => Quat::IDENTITY,
         };
-        // Las rotaciones se expresan en el espacio del modelo, no en el del hueso.
         let global = rest_global.rotation();
         *transform = rest.0;
-        transform.rotation *= global.inverse() * rotation * global;
+        transform.rotation *= in_bone_space(rotation, global);
         if bone.0 == "hips" {
             let parent = global * rest.rotation.inverse();
             transform.translation += parent.inverse() * Vec3::Y * bounce;
+        }
+    }
+}
+
+/// Pasa una rotación del espacio del modelo al del hueso.
+pub fn in_bone_space(rotation: Quat, bone: Quat) -> Quat {
+    bone.inverse() * rotation * bone
+}
+
+/// Los modelos no mueven la boca, así que la cabeza acompaña la voz. Se suma a la
+/// pose ya mezclada para que también se note durante una animación.
+fn talk_pose(
+    time: Res<Time>,
+    voice: Res<Voice>,
+    mut bones: Query<(&VrmBone, &mut Transform, &RestGlobalTransform), With<PetBone>>,
+) {
+    if voice.level < 0.001 {
+        return;
+    }
+    let tilt = (time.elapsed_secs() * TALK_TILT_SPEED).sin() * TALK_TILT;
+    let rotation =
+        Quat::from_rotation_z(tilt * voice.level) * Quat::from_rotation_x(TALK_NOD * voice.level);
+    for (bone, mut transform, rest_global) in &mut bones {
+        if bone.0 == "head" {
+            transform.rotation *= in_bone_space(rotation, rest_global.rotation());
         }
     }
 }
