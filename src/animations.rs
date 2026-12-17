@@ -18,8 +18,9 @@ use std::{fs, io};
 
 const FOLDER: &str = "animations";
 const EXTENSION: &str = "vrma";
-/// La animación propia que reemplaza a la pose de reposo.
+/// Las animaciones propias que reemplazan a la pose de reposo y a la caminata.
 const IDLE: &str = "idle";
+const WALK: &str = "walk";
 /// Formatos de sonido que Windows sabe reproducir.
 const SOUNDS: [&str; 7] = ["mp3", "m4a", "aac", "wma", "ogg", "flac", "wav"];
 
@@ -55,6 +56,9 @@ pub struct Animations {
     current: Option<String>,
     /// El reposo propio del personaje, si lo tiene.
     idle: Option<String>,
+    /// Su forma propia de caminar, si la tiene.
+    walk: Option<String>,
+    /// Está dando un paseo: la elegida espera a que termine.
     paused: bool,
     /// La que se está viendo o cargando.
     showing: Option<String>,
@@ -77,6 +81,7 @@ impl FromWorld for Animations {
             repeat: settings.repeat,
             current: settings.animation.clone(),
             idle: None,
+            walk: None,
             paused: false,
             showing: None,
             starts: 0,
@@ -91,10 +96,13 @@ impl Animations {
         self.current.as_deref()
     }
 
-    /// Las propias del personaje en pantalla, sin contar la de reposo.
+    /// Las propias del personaje en pantalla, sin contar las de reposo y caminata.
     pub fn own_names(&self) -> Vec<String> {
         let names = self.owner.as_deref().map(own_names).unwrap_or_default();
-        names.into_iter().filter(|name| !is_idle(name)).collect()
+        names
+            .into_iter()
+            .filter(|name| !is_named(name, IDLE) && !is_named(name, WALK))
+            .collect()
     }
 
     /// Todas las que puede hacer el personaje en pantalla.
@@ -111,14 +119,21 @@ impl Animations {
         ready.then_some((name, self.starts))
     }
 
+    pub fn has_walk(&self) -> bool {
+        self.walk.is_some()
+    }
+
     fn wanted(&self) -> Option<&str> {
-        let wanted = self.current.as_deref().or(self.idle.as_deref());
-        wanted.filter(|_| !self.paused)
+        if self.paused {
+            // Sin caminata propia no se ve ninguna: `pet` mueve las piernas.
+            return self.walk.as_deref();
+        }
+        self.current.as_deref().or(self.idle.as_deref())
     }
 
     fn repeat_mode(&self) -> RepeatAnimation {
-        // El reposo no termina nunca.
-        if self.repeat || self.current.is_none() {
+        // El reposo y la caminata no terminan nunca.
+        if self.repeat || self.current.is_none() || self.paused {
             RepeatAnimation::Forever
         } else {
             RepeatAnimation::Never
@@ -154,7 +169,7 @@ fn rest_when_finished(
     players: Query<&AnimationPlayer, With<AnimationTransitions>>,
     mut commands: MessageWriter<AnimationCommand>,
 ) {
-    if animations.repeat || animations.current.is_none() {
+    if animations.repeat || animations.current.is_none() || animations.paused {
         return;
     }
     if players
@@ -291,7 +306,9 @@ fn restart_on_new_pet(
     {
         animations.current = None;
     }
-    animations.idle = own.into_iter().find(|name| is_idle(name));
+    let find = |wanted| own.iter().find(|name| is_named(name, wanted)).cloned();
+    animations.idle = find(IDLE);
+    animations.walk = find(WALK);
     show_wanted(&mut commands, &mut animations, &assets, Some(event.entity));
 }
 
@@ -341,8 +358,9 @@ pub fn short_name(name: &str) -> &str {
         .unwrap_or(file)
 }
 
-fn is_idle(name: &str) -> bool {
-    name.contains('/') && short_name(name).eq_ignore_ascii_case(IDLE)
+/// Si es la animación propia con ese nombre, con o sin el del personaje delante.
+fn is_named(name: &str, wanted: &str) -> bool {
+    name.contains('/') && short_name(name).eq_ignore_ascii_case(wanted)
 }
 
 /// El archivo de una animación, relativo a `assets`.
@@ -528,10 +546,12 @@ mod tests {
         assert_eq!(short_name("aphelios/aphelios_salto"), "salto");
         assert_eq!(short_name("aphelios/salto"), "salto");
         assert_eq!(short_name("samba"), "samba");
-        assert!(is_idle("janna/janna_idle"));
-        assert!(is_idle("janna/Idle"));
-        assert!(!is_idle("idle"));
-        assert!(!is_idle("aphelios/aphelios_salto"));
+        assert!(is_named("janna/janna_idle", IDLE));
+        assert!(is_named("janna/Idle", IDLE));
+        assert!(!is_named("idle", IDLE));
+        assert!(!is_named("aphelios/aphelios_salto", IDLE));
+        assert!(is_named("bryan/bryan_walk", WALK));
+        assert!(!is_named("bryan/moonwalk", WALK));
     }
 
     #[test]

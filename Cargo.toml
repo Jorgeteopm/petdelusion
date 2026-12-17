@@ -16,6 +16,8 @@ windows = { version = "0.62", features = [
     "Media_Playback",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
@@ -37,3 +39,10 @@ too_many_arguments = "allow"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Para probar cambios: un .exe casi igual que se recompila mucho más rápido.
+[profile.rapido]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

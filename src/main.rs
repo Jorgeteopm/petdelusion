@@ -11,6 +11,7 @@ mod gaze;
 mod menu;
 mod music;
 mod pet;
+mod preferences;
 mod settings;
 mod voice;
 mod win32;
@@ -30,6 +31,7 @@ fn main() -> AppExit {
                 .set(desktop_window::window_plugin(settings.height))
                 .set(desktop_window::render_plugin()),
         )
+        .insert_resource(settings.preferences.clone())
         .insert_resource(settings)
         .add_plugins((VrmPlugin, VrmaPlugin))
         .add_plugins((
@@ -39,6 +41,7 @@ fn main() -> AppExit {
             gaze::GazePlugin,
             animations::AnimationsPlugin,
             menu::MenuPlugin,
+            preferences::PreferencesPlugin,
             behavior::BehaviorPlugin,
             voice::VoicePlugin,
             music::MusicPlugin,

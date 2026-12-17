@@ -1,5 +1,6 @@
 //! Carga del personaje, encuadre de la cámara, pose de reposo y mezcla de poses.
 
+use crate::animations::Animations;
 use crate::files;
 use crate::gaze::{self, CursorPoint};
 use crate::settings::Settings;
@@ -34,6 +35,9 @@ const WADDLE: f32 = 0.07;
 const BOUNCE: f32 = 0.012;
 /// Rapidez con la que gira y empieza o deja de caminar.
 const GAIT_RATE: f32 = 6.0;
+/// Lo más que sube el cuerpo en un salto, en proporción a la altura, para que no se
+/// salga de la ventana.
+const MAX_RISE: f32 = 0.28;
 /// Al hablar: cuánto cabecea y se ladea con la voz.
 const TALK_NOD: f32 = 0.16;
 const TALK_TILT: f32 = 0.08;
@@ -63,7 +67,7 @@ impl Plugin for PetPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (blend_poses, gaze::look_pose, talk_pose)
+                (blend_poses, place_body, gaze::look_pose, talk_pose)
                     .chain()
                     .after(AnimationSystems)
                     .before(VrmSystemSets::Constraints),
@@ -83,6 +87,8 @@ pub struct Gait {
     /// La dirección suavizada: también indica cuánto se nota la caminata.
     facing: f32,
     phase: f32,
+    /// Las piernas las mueve una animación propia del personaje.
+    animated: bool,
 }
 
 impl Gait {
@@ -92,7 +98,8 @@ impl Gait {
     }
 }
 
-fn update_gait(time: Res<Time>, mut gait: ResMut<Gait>) {
+fn update_gait(time: Res<Time>, animations: Res<Animations>, mut gait: ResMut<Gait>) {
+    gait.animated = animations.has_walk();
     let target = gait.direction;
     gait.facing
         .smooth_nudge(&target, GAIT_RATE, time.delta_secs());
@@ -145,16 +152,22 @@ fn character_file(name: &str) -> Option<PathBuf> {
     files::find_named(FOLDER, name, EXTENSION)
 }
 
-/// La carpeta propia de un personaje, relativa a `assets`. Los modelos sueltos en
-/// `assets/models` no tienen.
+/// La carpeta propia de un personaje, relativa a `assets`: donde está su modelo o, si
+/// está suelto en `assets/models`, la que lleve su nombre.
 pub fn character_folder(name: &str) -> Option<PathBuf> {
     let folder = character_file(name)?.parent()?.to_owned();
-    (folder != Path::new(FOLDER)).then_some(folder)
+    if folder != Path::new(FOLDER) {
+        return Some(folder);
+    }
+    let folder = folder.join(name);
+    files::folder("").join(&folder).is_dir().then_some(folder)
 }
 
 /// El personaje ya está encuadrado en la ventana.
 #[derive(Component)]
-struct Framed;
+struct Framed {
+    height: f32,
+}
 
 /// Un hueso del personaje, con las poses necesarias para mezclar.
 #[derive(Component)]
@@ -301,7 +314,9 @@ fn frame_pet(
             high.z + distance,
         );
         info!("Personaje listo: {height:.2} m de alto");
-        commands.entity(pet).insert((Framed, Visibility::Inherited));
+        commands
+            .entity(pet)
+            .insert((Framed { height }, Visibility::Inherited));
     }
 }
 
@@ -338,15 +353,15 @@ fn idle_pose(
 ) {
     let breath = (time.elapsed_secs() * TAU / BREATH_SECONDS).sin();
     let arm = ARM_DROP - 0.02 * breath;
-    let amount = gait.facing.abs();
+    let facing = if gait.animated { 0.0 } else { gait.facing };
+    let amount = facing.abs();
     let stride = gait.phase.sin() * amount;
     let bounce = gait.phase.cos().abs() * BOUNCE * amount;
     for (bone, mut transform, rest, rest_global) in &mut bones {
         // El modelo mira hacia +Z, así que su lado izquierdo queda en +X.
         let rotation = match bone.0.as_str() {
             "hips" => {
-                Quat::from_rotation_y(WALK_TURN * gait.facing)
-                    * Quat::from_rotation_z(WADDLE * stride)
+                Quat::from_rotation_y(WALK_TURN * facing) * Quat::from_rotation_z(WADDLE * stride)
             }
             // Cada brazo acompaña a la pierna contraria.
             "leftUpperLeg" => Quat::from_rotation_x(-LEG_SWING * stride),
@@ -374,6 +389,48 @@ fn idle_pose(
 /// Pasa una rotación del espacio del modelo al del hueso.
 pub fn in_bone_space(rotation: Quat, bone: Quat) -> Quat {
     bone.inverse() * rotation * bone
+}
+
+/// Coloca el cuerpo de una animación en la ventana: suaviza los saltos muy altos y, si
+/// camina con una propia, lo gira hacia donde va y lo mantiene en el centro, porque de
+/// avanzar ya se encarga la ventana.
+fn place_body(
+    gait: Res<Gait>,
+    pets: Query<&Framed, With<Pet>>,
+    mut bones: Query<
+        (
+            &VrmBone,
+            &mut Transform,
+            &RestTransform,
+            &RestGlobalTransform,
+        ),
+        With<PetBone>,
+    >,
+) {
+    let Ok(Framed { height }) = pets.single() else {
+        return;
+    };
+    let facing = if gait.animated { gait.facing } else { 0.0 };
+    // Se suelta al final del giro, cuando ya se mezcló con la pose siguiente.
+    let centered = (facing.abs() * 10.0).min(1.0);
+    let limit = MAX_RISE * height;
+    for (bone, mut transform, rest, rest_global) in &mut bones {
+        if bone.0 != "hips" {
+            continue;
+        }
+        // De los ejes del modelo a los del hueso que contiene a la cadera.
+        let parent = rest_global.rotation() * rest.rotation.inverse();
+        let mut moved = parent * (transform.translation - rest.translation);
+        moved.x *= 1.0 - centered;
+        moved.z *= 1.0 - centered;
+        if moved.y > 0.0 {
+            // Casi igual en movimientos pequeños, y nunca pasa del límite.
+            moved.y = limit * (moved.y / limit).tanh();
+        }
+        transform.translation = rest.translation + parent.inverse() * moved;
+        let turn = Quat::from_rotation_y(WALK_TURN * facing);
+        transform.rotation = parent.inverse() * turn * parent * transform.rotation;
+    }
 }
 
 /// Los modelos no mueven la boca, así que la cabeza acompaña la voz. Se suma a la

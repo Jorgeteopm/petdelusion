@@ -1,22 +1,19 @@
 //! Las frases de cada personaje: `assets/phrases/<personaje>/*.wav`.
 
-use crate::behavior::{pick_other, random};
+use crate::behavior::pick_other;
 use crate::files;
 use crate::menu::OpenMenu;
 use crate::pet::{Characters, Pet};
-use crate::settings::Settings;
+use crate::preferences::{Preferences, around};
 use crate::win32::Sound;
 use bevy::prelude::*;
 use std::fs;
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const FOLDER: &str = "phrases";
 const EXTENSION: &str = "wav";
-/// Segundos entre una frase y otra.
-const TALK_EVERY: Range<f32> = 90.0..240.0;
 /// Duración de cada medición de volumen y rapidez con la que el cuerpo la sigue.
 const LEVEL_SECONDS: f32 = 0.05;
 const LEVEL_RATE: f32 = 14.0;
@@ -42,9 +39,6 @@ pub struct SaySomething;
 
 #[derive(Resource)]
 pub struct Voice {
-    pub talks: bool,
-    /// De 0 a 100.
-    pub volume: u8,
     /// Volumen actual de la voz, de 0 a 1. El cuerpo se mueve con él.
     pub level: f32,
     until_phrase: f32,
@@ -66,10 +60,8 @@ enum Speech {
 impl FromWorld for Voice {
     fn from_world(world: &mut World) -> Self {
         Self {
-            talks: world.resource::<Settings>().talks,
-            volume: world.resource::<Settings>().voice_volume,
             level: 0.0,
-            until_phrase: random(TALK_EVERY),
+            until_phrase: around(world.resource::<Preferences>().talk_every),
             last: None,
             speaker: None,
             speech: None,
@@ -95,18 +87,21 @@ fn folder(character: &str) -> PathBuf {
 /// Se calla si lo apagan a media frase o si cambia el personaje.
 fn hush_when_needed(
     characters: Res<Characters>,
+    preferences: Res<Preferences>,
     mut voice: ResMut<Voice>,
     mut talked: Local<bool>,
 ) {
-    let turned_off = *talked && !voice.talks;
-    *talked = voice.talks;
+    let turned_off = *talked && !preferences.talks;
+    *talked = preferences.talks;
     let swapped = voice.speaker.as_deref() != characters.chosen();
     if swapped {
         voice.speaker = characters.chosen().map(ToOwned::to_owned);
         voice.last = None;
-        voice.until_phrase = random(TALK_EVERY);
     }
-    if turned_off || swapped || voice.volume == 0 {
+    if swapped || preferences.is_changed() {
+        voice.until_phrase = around(preferences.talk_every);
+    }
+    if turned_off || swapped || preferences.voice_volume == 0 {
         voice.speech = None;
     }
 }
@@ -117,14 +112,15 @@ fn start_phrase(
     menu: Res<OpenMenu>,
     characters: Res<Characters>,
     pets: Query<(), With<Pet>>,
+    preferences: Res<Preferences>,
     mut voice: ResMut<Voice>,
 ) {
     let requested = requests.read().count() > 0;
-    if pets.is_empty() || characters.is_loading() || voice.volume == 0 {
+    if pets.is_empty() || characters.is_loading() || preferences.voice_volume == 0 {
         return;
     }
     if !requested {
-        if !voice.talks || voice.speech.is_some() || menu.is_open() {
+        if !preferences.talks || voice.speech.is_some() || menu.is_open() {
             return;
         }
         voice.until_phrase -= time.delta_secs();
@@ -132,7 +128,7 @@ fn start_phrase(
             return;
         }
     }
-    voice.until_phrase = random(TALK_EVERY);
+    voice.until_phrase = around(preferences.talk_every);
     let Some(speaker) = voice.speaker.clone() else {
         return;
     };
@@ -154,7 +150,7 @@ fn start_phrase(
     );
 }
 
-fn follow_phrase(time: Res<Time>, mut voice: ResMut<Voice>, mut volume: Local<u8>) {
+fn follow_phrase(time: Res<Time>, preferences: Res<Preferences>, mut voice: ResMut<Voice>) {
     let mut target = 0.0;
     let next = match voice.speech.take() {
         Some(Speech::Loading(path, receiver)) => {
@@ -162,7 +158,7 @@ fn follow_phrase(time: Res<Time>, mut voice: ResMut<Voice>, mut volume: Local<u8
                 .lock()
                 .map_or(Err(TryRecvError::Disconnected), |inner| inner.try_recv());
             match answer {
-                Ok(levels) => match Sound::play(&path, voice.volume) {
+                Ok(levels) => match Sound::play(&path, preferences.voice_volume) {
                     Ok(sound) => Some(Speech::Playing {
                         sound,
                         levels,
@@ -185,8 +181,10 @@ fn follow_phrase(time: Res<Time>, mut voice: ResMut<Voice>, mut volume: Local<u8
             let elapsed = elapsed + time.delta_secs();
             let level = levels.get((elapsed / LEVEL_SECONDS) as usize).copied();
             target = level.unwrap_or(0.0);
-            if *volume != voice.volume && sound.set_volume(voice.volume).is_ok() {
-                *volume = voice.volume;
+            if preferences.is_changed()
+                && let Err(error) = sound.set_volume(preferences.voice_volume)
+            {
+                warn!("No se pudo ajustar la voz: {error}");
             }
             let length = levels.len() as f32 * LEVEL_SECONDS;
             (elapsed < length + TAIL_SECONDS).then_some(Speech::Playing {

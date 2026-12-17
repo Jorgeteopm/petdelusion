@@ -11,8 +11,8 @@ pub fn is_enabled() -> bool {
     is_registered(RUN_KEY)
 }
 
-pub fn toggle() -> Result<()> {
-    set_registered(RUN_KEY, !is_enabled())
+pub fn set_enabled(enabled: bool) -> Result<()> {
+    set_registered(RUN_KEY, enabled)
 }
 
 fn command() -> Option<String> {

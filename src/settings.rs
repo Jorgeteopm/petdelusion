@@ -3,9 +3,8 @@
 use crate::animations::Animations;
 use crate::behavior::Behavior;
 use crate::desktop_window;
-use crate::music::Music;
 use crate::pet::Characters;
-use crate::voice::Voice;
+use crate::preferences::Preferences;
 use crate::win32;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
@@ -35,17 +34,10 @@ pub struct Settings {
     pub character: String,
     pub animation: Option<String>,
     pub repeat: bool,
-    /// Pasea por la pantalla de vez en cuando.
-    pub walks: bool,
-    /// Cambia de animación por su cuenta cuando nadie interactúa.
-    pub tricks: bool,
     /// Se queda en reposo, sin pasear ni cambiar de animación.
     pub stays: bool,
-    /// Dice una frase de vez en cuando.
-    pub talks: bool,
-    /// Volumen de las frases y de la música, de 0 a 100.
-    pub voice_volume: u8,
-    pub music_volume: u8,
+    #[serde(flatten)]
+    pub preferences: Preferences,
     /// Alto de la ventana, en píxeles lógicos.
     pub height: f32,
     /// Punto del escritorio donde están los pies, en píxeles físicos.
@@ -58,12 +50,8 @@ impl Default for Settings {
             character: "bryan".into(),
             animation: None,
             repeat: true,
-            walks: true,
-            tricks: true,
             stays: false,
-            talks: true,
-            voice_volume: 100,
-            music_volume: 75,
+            preferences: Preferences::default(),
             height: desktop_window::DEFAULT_HEIGHT,
             feet: None,
         }
@@ -114,8 +102,7 @@ fn save_changes(
     characters: Res<Characters>,
     animations: Res<Animations>,
     behavior: Res<Behavior>,
-    voice: Res<Voice>,
-    music: Res<Music>,
+    preferences: Res<Preferences>,
     window: Single<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
 ) {
     let (window, handle) = *window;
@@ -124,12 +111,8 @@ fn save_changes(
         character: characters.chosen().unwrap_or(&saved.character).to_owned(),
         animation: animations.current().map(ToOwned::to_owned),
         repeat: animations.repeat,
-        walks: behavior.walks,
-        tricks: behavior.tricks,
         stays: behavior.stays,
-        talks: voice.talks,
-        voice_volume: voice.volume,
-        music_volume: music.volume,
+        preferences: preferences.clone(),
         height: window.height(),
         feet: win32::window_origin(handle)
             .map(|origin| origin + IVec2::new(size.x / 2, size.y))
@@ -164,12 +147,13 @@ mod tests {
             character: "leon9".into(),
             animation: Some("samba".into()),
             repeat: false,
-            walks: false,
-            tricks: true,
             stays: true,
-            talks: false,
-            voice_volume: 50,
-            music_volume: 0,
+            preferences: Preferences {
+                walks: false,
+                talk_every: 600,
+                music_volume: 0,
+                ..default()
+            },
             height: 512.5,
             feet: Some(IVec2::new(-300, 900)),
         };
@@ -186,9 +170,14 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "{ roto").unwrap();
         assert_eq!(Settings::read(&path), Settings::default());
-        fs::write(&path, r#"{"character":"ashley"}"#).unwrap();
+        // También lo que guardó una versión anterior, sin los tiempos.
+        fs::write(&path, r#"{"character":"ashley","walks":false}"#).unwrap();
         let partial = Settings {
             character: "ashley".into(),
+            preferences: Preferences {
+                walks: false,
+                ..default()
+            },
             ..default()
         };
         assert_eq!(Settings::read(&path), partial);

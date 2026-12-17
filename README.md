@@ -17,26 +17,32 @@ Hecha en Rust con [Bevy](https://bevy.org) y
 | --- | --- |
 | Arrastrar | Mueve al personaje |
 | Rueda del mouse | Cambia su tamaño |
-| Clic derecho | Personajes, animaciones, importar, iniciar con Windows y salir |
+| Clic derecho | Personajes, animaciones, importar, configuración y salir |
 | Soltar un `.vrma` encima | Importa la animación |
 | `Esc` | Cierra la app |
 
 Cada pocos minutos da un paseo por la pantalla. Si nadie interactúa con él durante
-un rato, empieza a cambiar de animación al azar cada 40 segundos. Ambas cosas se
-pueden apagar desde el menú.
+un rato, empieza a cambiar de animación al azar. En **Configuración…**, dentro del
+menú, se elige qué hace por su cuenta, cada cuánto, el volumen y si se inicia con
+Windows.
 
 En reposo sigue el cursor con la mirada por todo el escritorio. **Forzar reposo**, en
 el menú, lo deja así en su sitio hasta que se desactive o se elija una animación.
 
 Un personaje puede tener su propia carpeta, `assets\models\<personaje>`, con su `.vrm`
-y las animaciones `.vrma` que solo sirven para él. Si una se llama `idle` o
-`<personaje>_idle`, será su pose de reposo.
+y las animaciones `.vrma` que solo sirven para él. Dos nombres son especiales:
+
+| Archivo | Reemplaza |
+| --- | --- |
+| `idle.vrma` o `<personaje>_idle.vrma` | Su pose de reposo |
+| `walk.vrma` o `<personaje>_walk.vrma` | Su forma de caminar en los paseos |
+
+La de caminar debe repetirse bien y mirar al frente: la app lo gira y lo desplaza.
 
 Una animación puede tener sonido de fondo: basta con poner junto a ella un audio con
 el mismo nombre (`baile.vrma` y `baile.mp3`) o darle su propia carpeta,
 `assets\animations\<animación>`, con el `.vrma` y un audio. Sirven `.mp3`, `.m4a`,
-`.ogg`, `.flac` y `.wav`. El volumen de la música y el de las frases se eligen en el
-menú **Volumen**.
+`.ogg`, `.flac` y `.wav`.
 
 También puede hablar: si hay audios `.wav` (PCM de 16 bits) en
 `assets\phrases\<personaje>`, dice uno al azar cada cierto tiempo.
@@ -61,4 +67,5 @@ cargo run                  # último personaje usado
 cargo run -- nombre baile  # assets\models\nombre.vrm con assets\animations\baile.vrma
 cargo test
 .\package.ps1              # compila la versión final en ..\DesktopPet
+.\package.ps1 -Rapido      # lo mismo, pero más rápido, para probar cambios
 ```

@@ -4,19 +4,13 @@ use crate::animations::{AnimationCommand, Animations};
 use crate::menu::OpenMenu;
 use crate::music::Music;
 use crate::pet::{Gait, Pet};
+use crate::preferences::{Preferences, around};
 use crate::settings::Settings;
 use crate::win32;
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, Monitor, PrimaryWindow, RawHandleWrapper, WindowPosition};
 use std::ops::Range;
-
-/// Segundos entre un paseo y otro.
-const WALK_EVERY: Range<f32> = 60.0..180.0;
-/// Segundos sin interacción antes de cambiar de animación.
-const TRICK_AFTER: Range<f32> = 120.0..240.0;
-/// Segundos entre una animación y la siguiente mientras sigue sin haber interacción.
-const NEXT_TRICK_AFTER: f32 = 40.0;
 
 // Medidas en proporción al alto de la ventana, para que valgan a cualquier tamaño.
 const SPEED: f32 = 0.11;
@@ -35,8 +29,6 @@ impl Plugin for BehaviorPlugin {
 
 #[derive(Resource)]
 pub struct Behavior {
-    pub walks: bool,
-    pub tricks: bool,
     /// Reposo forzado: no pasea ni cambia de animación por su cuenta.
     pub stays: bool,
     until_walk: f32,
@@ -53,13 +45,11 @@ struct Walk {
 
 impl FromWorld for Behavior {
     fn from_world(world: &mut World) -> Self {
-        let settings = world.resource::<Settings>();
+        let preferences = world.resource::<Preferences>();
         Self {
-            walks: settings.walks,
-            tricks: settings.tricks,
-            stays: settings.stays,
-            until_walk: random(WALK_EVERY),
-            until_trick: random(TRICK_AFTER),
+            stays: world.resource::<Settings>().stays,
+            until_walk: around(preferences.walk_every),
+            until_trick: around(preferences.trick_after),
             walk: None,
         }
     }
@@ -78,14 +68,16 @@ fn notice_user(
     mut wheel: MessageReader<MouseWheel>,
     mut requests: MessageReader<AnimationCommand>,
     menu: Res<OpenMenu>,
+    preferences: Res<Preferences>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     mut behavior: ResMut<Behavior>,
 ) {
     let scrolled = wheel.read().count() > 0;
     let touched = scrolled || menu.is_open() || buttons.get_pressed().next().is_some();
-    if touched {
-        behavior.until_walk = random(WALK_EVERY);
-        behavior.until_trick = random(TRICK_AFTER);
+    // Los tiempos nuevos valen desde que se eligen.
+    if touched || preferences.is_changed() {
+        behavior.until_walk = around(preferences.walk_every);
+        behavior.until_trick = around(preferences.trick_after);
     }
     let asked = requests.read().any(|request| {
         matches!(
@@ -97,7 +89,7 @@ fn notice_user(
         behavior.stays = false;
     }
     // `hit_test` indica que el cursor está sobre la silueta.
-    if touched || cursor.hit_test || !behavior.walks || behavior.stays {
+    if touched || cursor.hit_test || !preferences.walks || behavior.stays {
         behavior.walk = None;
     }
 }
@@ -107,6 +99,7 @@ fn start_something(
     animations: Res<Animations>,
     menu: Res<OpenMenu>,
     music: Res<Music>,
+    preferences: Res<Preferences>,
     pets: Query<(), With<Pet>>,
     window: Single<(&Window, &RawHandleWrapper, &CursorOptions), With<PrimaryWindow>>,
     monitors: Query<&Monitor>,
@@ -117,10 +110,10 @@ fn start_something(
         return;
     }
 
-    if behavior.tricks {
+    if preferences.tricks {
         behavior.until_trick -= time.delta_secs();
         if behavior.until_trick <= 0.0 {
-            behavior.until_trick = NEXT_TRICK_AFTER;
+            behavior.until_trick = preferences.trick_every as f32;
             if let Some(trick) = pick_other(animations.names(), animations.current()) {
                 info!("Cambia por su cuenta a: {trick}");
                 commands.write(AnimationCommand::Play(trick));
@@ -131,10 +124,10 @@ fn start_something(
 
     let (window, handle, cursor) = *window;
     // Un paseo cortaría la música a la mitad.
-    if behavior.walks && !cursor.hit_test && !music.is_playing() {
+    if preferences.walks && !cursor.hit_test && !music.is_playing() {
         behavior.until_walk -= time.delta_secs();
         if behavior.until_walk <= 0.0 {
-            behavior.until_walk = random(WALK_EVERY);
+            behavior.until_walk = around(preferences.walk_every);
             behavior.walk = plan_walk(window, handle, &monitors);
         }
     }

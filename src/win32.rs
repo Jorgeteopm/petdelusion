@@ -1,5 +1,7 @@
 //! Envoltorios seguros de las pocas llamadas a Win32 que Bevy no expone.
 
+pub mod panel;
+
 use bevy::math::IVec2;
 use bevy::window::RawHandleWrapper;
 use raw_window_handle::RawWindowHandle;

@@ -1,18 +1,14 @@
 //! Menú del clic derecho.
 
 use crate::animations::{AnimationCommand, Animations, general_names, short_name};
-use crate::autostart;
 use crate::behavior::Behavior;
-use crate::music::Music;
 use crate::pet::{Characters, ShowCharacter, character_names};
-use crate::voice::{SaySomething, Voice, phrase_names};
+use crate::preferences::ShowPreferences;
+use crate::voice::{SaySomething, phrase_names};
 use crate::win32::{self, MenuItem};
 use bevy::prelude::*;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-
-/// Los volúmenes que se pueden elegir.
-const VOLUMES: [u8; 7] = [100, 75, 50, 35, 20, 10, 0];
 
 pub struct MenuPlugin;
 
@@ -29,13 +25,8 @@ enum MenuChoice {
     Animation(AnimationCommand),
     ImportAnimation,
     ToggleStay,
-    ToggleWalks,
-    ToggleTricks,
-    ToggleTalks,
-    VoiceVolume(u8),
-    MusicVolume(u8),
     SaySomething,
-    ToggleAutostart,
+    Preferences,
     Quit,
 }
 
@@ -55,14 +46,12 @@ fn open_menu(
     characters: Res<Characters>,
     animations: Res<Animations>,
     behavior: Res<Behavior>,
-    voice: Res<Voice>,
-    music: Res<Music>,
     mut menu: ResMut<OpenMenu>,
 ) {
     if !buttons.just_released(MouseButton::Right) || menu.0.is_some() {
         return;
     }
-    let items = menu_items(&characters, &animations, &behavior, &voice, &music);
+    let items = menu_items(&characters, &animations, &behavior);
     let (sender, receiver) = channel();
     menu.0 = Some(Mutex::new(receiver));
     std::thread::spawn(move || {
@@ -86,9 +75,8 @@ fn read_menu(
     mut characters: MessageWriter<ShowCharacter>,
     mut animations: MessageWriter<AnimationCommand>,
     mut behavior: ResMut<Behavior>,
-    mut voice: ResMut<Voice>,
-    mut music: ResMut<Music>,
     mut phrases: MessageWriter<SaySomething>,
+    mut preferences: MessageWriter<ShowPreferences>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(receiver) = menu.0.as_mut() else {
@@ -109,20 +97,11 @@ fn read_menu(
                 animations.write(AnimationCommand::Rest);
             }
         }
-        Ok(MenuChoice::ToggleWalks) => behavior.walks = !behavior.walks,
-        Ok(MenuChoice::ToggleTricks) => behavior.tricks = !behavior.tricks,
-        Ok(MenuChoice::ToggleTalks) => voice.talks = !voice.talks,
-        Ok(MenuChoice::VoiceVolume(volume)) => voice.volume = volume,
-        Ok(MenuChoice::MusicVolume(volume)) => music.volume = volume,
         Ok(MenuChoice::SaySomething) => {
             phrases.write(SaySomething);
         }
-        Ok(MenuChoice::ToggleAutostart) => {
-            if let Err(error) = autostart::toggle() {
-                win32::show_warning(format!(
-                    "No se pudo cambiar el inicio automático.\n\n{error}"
-                ));
-            }
+        Ok(MenuChoice::Preferences) => {
+            preferences.write(ShowPreferences);
         }
         Ok(MenuChoice::Animation(command)) => {
             animations.write(command);
@@ -139,8 +118,6 @@ fn menu_items(
     characters: &Characters,
     animations: &Animations,
     behavior: &Behavior,
-    voice: &Voice,
-    music: &Music,
 ) -> Vec<MenuItem<MenuChoice>> {
     let action = |label: &str, checked, value| MenuItem::Action {
         label: label.into(),
@@ -200,64 +177,17 @@ fn menu_items(
             animations.repeat,
             MenuChoice::Animation(AnimationCommand::ToggleRepeat),
         ),
-        MenuItem::Separator,
-        action(
-            "Pasear por la pantalla",
-            behavior.walks,
-            MenuChoice::ToggleWalks,
-        ),
-        action(
-            "Cambiar de animación solo",
-            behavior.tricks,
-            MenuChoice::ToggleTricks,
-        ),
     ];
     // Solo los personajes que tienen frases pueden hablar.
     if chosen.is_some_and(|name| !phrase_names(name).is_empty()) {
-        items.extend([
-            action(
-                "Hablar de vez en cuando",
-                voice.talks,
-                MenuChoice::ToggleTalks,
-            ),
-            action("Decir algo ahora", false, MenuChoice::SaySomething),
-        ]);
+        items.push(action("Decir algo ahora", false, MenuChoice::SaySomething));
     }
     items.extend([
-        MenuItem::Submenu {
-            label: "Volumen".into(),
-            items: vec![
-                volume_menu("Música", music.volume, MenuChoice::MusicVolume),
-                volume_menu("Frases", voice.volume, MenuChoice::VoiceVolume),
-            ],
-        },
         MenuItem::Separator,
-        action(
-            "Iniciar con Windows",
-            autostart::is_enabled(),
-            MenuChoice::ToggleAutostart,
-        ),
+        action("Configuración…", false, MenuChoice::Preferences),
         action("Salir", false, MenuChoice::Quit),
     ]);
     items
-}
-
-fn volume_menu(label: &str, current: u8, choice: fn(u8) -> MenuChoice) -> MenuItem<MenuChoice> {
-    let items = VOLUMES
-        .into_iter()
-        .map(|volume| MenuItem::Action {
-            label: match volume {
-                0 => "Silencio".into(),
-                _ => format!("{volume} %"),
-            },
-            checked: volume == current,
-            value: choice(volume),
-        })
-        .collect();
-    MenuItem::Submenu {
-        label: label.into(),
-        items,
-    }
 }
 
 /// `wave-with-both-hands` → `Wave with both hands`

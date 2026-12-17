@@ -1,7 +1,7 @@
 //! El sonido de fondo de las animaciones que lo tienen.
 
 use crate::animations::{Animations, sound_file};
-use crate::settings::Settings;
+use crate::preferences::Preferences;
 use crate::voice::Voice;
 use crate::win32::Sound;
 use bevy::prelude::*;
@@ -18,23 +18,11 @@ impl Plugin for MusicPlugin {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Music {
-    /// De 0 a 100.
-    pub volume: u8,
     sound: Option<Sound>,
     /// La reproducción que se está acompañando.
     start: Option<u32>,
-}
-
-impl FromWorld for Music {
-    fn from_world(world: &mut World) -> Self {
-        Self {
-            volume: world.resource::<Settings>().music_volume,
-            sound: None,
-            start: None,
-        }
-    }
 }
 
 impl Music {
@@ -44,8 +32,14 @@ impl Music {
 }
 
 /// El sonido empieza y termina con su animación.
-fn follow_animation(animations: Res<Animations>, mut music: ResMut<Music>) {
-    let playing = animations.playing().filter(|_| music.volume > 0);
+fn follow_animation(
+    animations: Res<Animations>,
+    preferences: Res<Preferences>,
+    mut music: ResMut<Music>,
+) {
+    let playing = animations
+        .playing()
+        .filter(|_| preferences.music_volume > 0);
     let start = playing.map(|(_, start)| start);
     if start == music.start {
         return;
@@ -55,7 +49,7 @@ fn follow_animation(animations: Res<Animations>, mut music: ResMut<Music>) {
     let Some(path) = playing.and_then(|(name, _)| sound_file(name)) else {
         return;
     };
-    match Sound::play(&path, music.volume) {
+    match Sound::play(&path, preferences.music_volume) {
         Ok(sound) => {
             info!("Suena: {}", path.display());
             music.sound = Some(sound);
@@ -67,13 +61,14 @@ fn follow_animation(animations: Res<Animations>, mut music: ResMut<Music>) {
 fn adjust_sound(
     animations: Res<Animations>,
     voice: Res<Voice>,
+    preferences: Res<Preferences>,
     music: Res<Music>,
     mut last: Local<Option<(Option<u32>, bool, u8)>>,
 ) {
     let volume = if voice.is_speaking() {
-        (music.volume as f32 * UNDER_VOICE) as u8
+        (preferences.music_volume as f32 * UNDER_VOICE) as u8
     } else {
-        music.volume
+        preferences.music_volume
     };
     let state = Some((music.start, animations.repeat, volume));
     let Some(sound) = music.sound.as_ref().filter(|_| *last != state) else {
