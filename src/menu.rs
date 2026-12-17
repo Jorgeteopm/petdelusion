@@ -1,14 +1,18 @@
 //! Menú del clic derecho.
 
-use crate::animations::{AnimationCommand, Animations, animation_names};
+use crate::animations::{AnimationCommand, Animations, general_names, short_name};
 use crate::autostart;
 use crate::behavior::Behavior;
+use crate::music::Music;
 use crate::pet::{Characters, ShowCharacter, character_names};
 use crate::voice::{SaySomething, Voice, phrase_names};
 use crate::win32::{self, MenuItem};
 use bevy::prelude::*;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+/// Los volúmenes que se pueden elegir.
+const VOLUMES: [u8; 7] = [100, 75, 50, 35, 20, 10, 0];
 
 pub struct MenuPlugin;
 
@@ -28,6 +32,8 @@ enum MenuChoice {
     ToggleWalks,
     ToggleTricks,
     ToggleTalks,
+    VoiceVolume(u8),
+    MusicVolume(u8),
     SaySomething,
     ToggleAutostart,
     Quit,
@@ -50,12 +56,13 @@ fn open_menu(
     animations: Res<Animations>,
     behavior: Res<Behavior>,
     voice: Res<Voice>,
+    music: Res<Music>,
     mut menu: ResMut<OpenMenu>,
 ) {
     if !buttons.just_released(MouseButton::Right) || menu.0.is_some() {
         return;
     }
-    let items = menu_items(&characters, &animations, &behavior, &voice);
+    let items = menu_items(&characters, &animations, &behavior, &voice, &music);
     let (sender, receiver) = channel();
     menu.0 = Some(Mutex::new(receiver));
     std::thread::spawn(move || {
@@ -80,6 +87,7 @@ fn read_menu(
     mut animations: MessageWriter<AnimationCommand>,
     mut behavior: ResMut<Behavior>,
     mut voice: ResMut<Voice>,
+    mut music: ResMut<Music>,
     mut phrases: MessageWriter<SaySomething>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -104,6 +112,8 @@ fn read_menu(
         Ok(MenuChoice::ToggleWalks) => behavior.walks = !behavior.walks,
         Ok(MenuChoice::ToggleTricks) => behavior.tricks = !behavior.tricks,
         Ok(MenuChoice::ToggleTalks) => voice.talks = !voice.talks,
+        Ok(MenuChoice::VoiceVolume(volume)) => voice.volume = volume,
+        Ok(MenuChoice::MusicVolume(volume)) => music.volume = volume,
         Ok(MenuChoice::SaySomething) => {
             phrases.write(SaySomething);
         }
@@ -130,6 +140,7 @@ fn menu_items(
     animations: &Animations,
     behavior: &Behavior,
     voice: &Voice,
+    music: &Music,
 ) -> Vec<MenuItem<MenuChoice>> {
     let action = |label: &str, checked, value| MenuItem::Action {
         label: label.into(),
@@ -137,15 +148,17 @@ fn menu_items(
         value,
     };
     let current = animations.current();
-    let mut list: Vec<_> = animation_names()
-        .into_iter()
-        .map(|name| MenuItem::Action {
-            label: display_name(&name),
+    let mut list = Vec::new();
+    // Primero las que solo tiene este personaje.
+    for names in [animations.own_names(), general_names()] {
+        if names.is_empty() {
+            continue;
+        }
+        list.extend(names.into_iter().map(|name| MenuItem::Action {
+            label: display_name(short_name(&name)),
             checked: current == Some(name.as_str()),
             value: MenuChoice::Animation(AnimationCommand::Play(name)),
-        })
-        .collect();
-    if !list.is_empty() {
+        }));
         list.push(MenuItem::Separator);
     }
     list.push(action("Importar…", false, MenuChoice::ImportAnimation));
@@ -211,6 +224,13 @@ fn menu_items(
         ]);
     }
     items.extend([
+        MenuItem::Submenu {
+            label: "Volumen".into(),
+            items: vec![
+                volume_menu("Música", music.volume, MenuChoice::MusicVolume),
+                volume_menu("Frases", voice.volume, MenuChoice::VoiceVolume),
+            ],
+        },
         MenuItem::Separator,
         action(
             "Iniciar con Windows",
@@ -220,6 +240,24 @@ fn menu_items(
         action("Salir", false, MenuChoice::Quit),
     ]);
     items
+}
+
+fn volume_menu(label: &str, current: u8, choice: fn(u8) -> MenuChoice) -> MenuItem<MenuChoice> {
+    let items = VOLUMES
+        .into_iter()
+        .map(|volume| MenuItem::Action {
+            label: match volume {
+                0 => "Silencio".into(),
+                _ => format!("{volume} %"),
+            },
+            checked: volume == current,
+            value: choice(volume),
+        })
+        .collect();
+    MenuItem::Submenu {
+        label: label.into(),
+        items,
+    }
 }
 
 /// `wave-with-both-hands` → `Wave with both hands`

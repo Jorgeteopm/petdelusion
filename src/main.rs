@@ -9,6 +9,7 @@ mod desktop_window;
 mod files;
 mod gaze;
 mod menu;
+mod music;
 mod pet;
 mod settings;
 mod voice;
@@ -40,6 +41,7 @@ fn main() -> AppExit {
             menu::MenuPlugin,
             behavior::BehaviorPlugin,
             voice::VoicePlugin,
+            music::MusicPlugin,
             settings::SettingsPlugin,
         ))
         .run()

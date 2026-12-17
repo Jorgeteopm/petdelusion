@@ -14,7 +14,7 @@ use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy_vrm1::prelude::*;
 use std::f32::consts::{PI, TAU};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "models";
 const EXTENSION: &str = "vrm";
@@ -99,7 +99,7 @@ fn update_gait(time: Res<Time>, mut gait: ResMut<Gait>) {
     gait.phase = (gait.phase + time.delta_secs() * STEPS_PER_SECOND * PI) % TAU;
 }
 
-/// Pide cambiar al personaje `assets/models/<nombre>.vrm`.
+/// Pide cambiar al personaje `<nombre>.vrm` de `assets/models` o sus subcarpetas.
 #[derive(Message, Clone)]
 pub struct ShowCharacter(pub String);
 
@@ -117,12 +117,19 @@ impl Characters {
         loading.or(self.current.as_ref()).map(String::as_str)
     }
 
+    /// El que está en pantalla.
+    pub fn current(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
     }
 
     fn load(&mut self, assets: &AssetServer, name: String) {
-        let path = Path::new(FOLDER).join(format!("{name}.{EXTENSION}"));
+        // Si el archivo ya no está, la carga falla y se avisa.
+        let path = character_file(&name)
+            .unwrap_or_else(|| Path::new(FOLDER).join(format!("{name}.{EXTENSION}")));
         let model = assets.load(AssetPath::from_path_buf(path));
         self.loading = Some((name, model));
     }
@@ -130,7 +137,19 @@ impl Characters {
 
 /// Nombres de los personajes disponibles.
 pub fn character_names() -> Vec<String> {
-    files::names(&files::folder(FOLDER), EXTENSION)
+    files::find_names(FOLDER, EXTENSION)
+}
+
+/// El modelo de un personaje, relativo a `assets`.
+fn character_file(name: &str) -> Option<PathBuf> {
+    files::find_named(FOLDER, name, EXTENSION)
+}
+
+/// La carpeta propia de un personaje, relativa a `assets`. Los modelos sueltos en
+/// `assets/models` no tienen.
+pub fn character_folder(name: &str) -> Option<PathBuf> {
+    let folder = character_file(name)?.parent()?.to_owned();
+    (folder != Path::new(FOLDER)).then_some(folder)
 }
 
 /// El personaje ya está encuadrado en la ventana.

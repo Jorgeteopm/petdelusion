@@ -3,6 +3,7 @@
 use crate::animations::Animations;
 use crate::behavior::Behavior;
 use crate::desktop_window;
+use crate::music::Music;
 use crate::pet::Characters;
 use crate::voice::Voice;
 use crate::win32;
@@ -42,6 +43,9 @@ pub struct Settings {
     pub stays: bool,
     /// Dice una frase de vez en cuando.
     pub talks: bool,
+    /// Volumen de las frases y de la música, de 0 a 100.
+    pub voice_volume: u8,
+    pub music_volume: u8,
     /// Alto de la ventana, en píxeles lógicos.
     pub height: f32,
     /// Punto del escritorio donde están los pies, en píxeles físicos.
@@ -58,6 +62,8 @@ impl Default for Settings {
             tricks: true,
             stays: false,
             talks: true,
+            voice_volume: 100,
+            music_volume: 75,
             height: desktop_window::DEFAULT_HEIGHT,
             feet: None,
         }
@@ -109,6 +115,7 @@ fn save_changes(
     animations: Res<Animations>,
     behavior: Res<Behavior>,
     voice: Res<Voice>,
+    music: Res<Music>,
     window: Single<(&Window, &RawHandleWrapper), With<PrimaryWindow>>,
 ) {
     let (window, handle) = *window;
@@ -121,6 +128,8 @@ fn save_changes(
         tricks: behavior.tricks,
         stays: behavior.stays,
         talks: voice.talks,
+        voice_volume: voice.volume,
+        music_volume: music.volume,
         height: window.height(),
         feet: win32::window_origin(handle)
             .map(|origin| origin + IVec2::new(size.x / 2, size.y))
@@ -159,6 +168,8 @@ mod tests {
             tricks: true,
             stays: true,
             talks: false,
+            voice_volume: 50,
+            music_volume: 0,
             height: 512.5,
             feet: Some(IVec2::new(-300, 900)),
         };

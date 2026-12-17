@@ -5,9 +5,11 @@ use bevy::window::RawHandleWrapper;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use windows::Foundation::Uri;
+use windows::Media::Core::MediaSource;
+use windows::Media::Playback::MediaPlayer;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
@@ -149,16 +151,47 @@ pub fn pick_animation_file() -> Option<PathBuf> {
     accepted.then(|| PathBuf::from(String::from_utf16_lossy(&path[..length])))
 }
 
-/// Reproduce un `.wav` sin esperar a que termine. Reemplaza al que esté sonando.
-pub fn play_sound(path: &Path) -> bool {
-    let flags = SND_FILENAME | SND_ASYNC | SND_NODEFAULT;
-    // SAFETY: Windows copia la ruta antes de volver.
-    unsafe { PlaySoundW(&HSTRING::from(path), None, flags) }.as_bool()
+/// Un sonido en marcha. Pueden oírse varios a la vez, y cada uno se detiene al soltarlo.
+pub struct Sound(MediaPlayer);
+
+impl Sound {
+    /// El volumen va de 0 a 100.
+    pub fn play(path: &Path, volume: u8) -> Result<Self> {
+        let sound = Self(MediaPlayer::new()?);
+        let player = &sound.0;
+        // Sin esto aparecería en los controles multimedia de Windows.
+        player.CommandManager()?.SetIsEnabled(false)?;
+        sound.set_volume(volume)?;
+        let address = Uri::CreateUri(&HSTRING::from(file_address(path)))?;
+        player.SetSource(&MediaSource::CreateFromUri(&address)?)?;
+        player.Play()?;
+        Ok(sound)
+    }
+
+    pub fn set_volume(&self, volume: u8) -> Result<()> {
+        // El oído no es lineal: al cuadrado, 50 suena como la mitad que 100.
+        self.0
+            .SetVolume((f64::from(volume.min(100)) / 100.0).powi(2))
+    }
+
+    pub fn set_repeat(&self, repeat: bool) -> Result<()> {
+        self.0.SetIsLoopingEnabled(repeat)
+    }
 }
 
-pub fn stop_sound() {
-    // SAFETY: una ruta nula solo detiene lo que esté sonando.
-    let _ = unsafe { PlaySoundW(PCWSTR::null(), None, SND_ASYNC) };
+impl Drop for Sound {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
+}
+
+fn file_address(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    let path = path
+        .replace('%', "%25")
+        .replace('#', "%23")
+        .replace('\\', "/");
+    format!("file:///{path}")
 }
 
 /// Avisa de un problema sin detener al personaje.

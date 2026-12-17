@@ -1,7 +1,8 @@
 //! Lo que hace el personaje por su cuenta: pasear y cambiar de animación.
 
-use crate::animations::{AnimationCommand, Animations, animation_names};
+use crate::animations::{AnimationCommand, Animations};
 use crate::menu::OpenMenu;
+use crate::music::Music;
 use crate::pet::{Gait, Pet};
 use crate::settings::Settings;
 use crate::win32;
@@ -105,6 +106,7 @@ fn start_something(
     time: Res<Time>,
     animations: Res<Animations>,
     menu: Res<OpenMenu>,
+    music: Res<Music>,
     pets: Query<(), With<Pet>>,
     window: Single<(&Window, &RawHandleWrapper, &CursorOptions), With<PrimaryWindow>>,
     monitors: Query<&Monitor>,
@@ -119,7 +121,7 @@ fn start_something(
         behavior.until_trick -= time.delta_secs();
         if behavior.until_trick <= 0.0 {
             behavior.until_trick = NEXT_TRICK_AFTER;
-            if let Some(trick) = pick_other(animation_names(), animations.current()) {
+            if let Some(trick) = pick_other(animations.names(), animations.current()) {
                 info!("Cambia por su cuenta a: {trick}");
                 commands.write(AnimationCommand::Play(trick));
                 return;
@@ -128,7 +130,8 @@ fn start_something(
     }
 
     let (window, handle, cursor) = *window;
-    if behavior.walks && !cursor.hit_test {
+    // Un paseo cortaría la música a la mitad.
+    if behavior.walks && !cursor.hit_test && !music.is_playing() {
         behavior.until_walk -= time.delta_secs();
         if behavior.until_walk <= 0.0 {
             behavior.until_walk = random(WALK_EVERY);

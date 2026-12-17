@@ -5,7 +5,7 @@ use crate::files;
 use crate::menu::OpenMenu;
 use crate::pet::{Characters, Pet};
 use crate::settings::Settings;
-use crate::win32;
+use crate::win32::Sound;
 use bevy::prelude::*;
 use std::fs;
 use std::ops::Range;
@@ -20,6 +20,8 @@ const TALK_EVERY: Range<f32> = 90.0..240.0;
 /// Duración de cada medición de volumen y rapidez con la que el cuerpo la sigue.
 const LEVEL_SECONDS: f32 = 0.05;
 const LEVEL_RATE: f32 = 14.0;
+/// Margen para no cortar el final de la frase.
+const TAIL_SECONDS: f32 = 0.5;
 
 pub struct VoicePlugin;
 
@@ -41,6 +43,8 @@ pub struct SaySomething;
 #[derive(Resource)]
 pub struct Voice {
     pub talks: bool,
+    /// De 0 a 100.
+    pub volume: u8,
     /// Volumen actual de la voz, de 0 a 1. El cuerpo se mueve con él.
     pub level: f32,
     until_phrase: f32,
@@ -51,8 +55,9 @@ pub struct Voice {
 
 enum Speech {
     /// Otro hilo lee el archivo, para no congelar al personaje si el disco es lento.
-    Loading(Mutex<Receiver<Vec<f32>>>),
+    Loading(PathBuf, Mutex<Receiver<Vec<f32>>>),
     Playing {
+        sound: Sound,
         levels: Vec<f32>,
         elapsed: f32,
     },
@@ -62,12 +67,19 @@ impl FromWorld for Voice {
     fn from_world(world: &mut World) -> Self {
         Self {
             talks: world.resource::<Settings>().talks,
+            volume: world.resource::<Settings>().voice_volume,
             level: 0.0,
             until_phrase: random(TALK_EVERY),
             last: None,
             speaker: None,
             speech: None,
         }
+    }
+}
+
+impl Voice {
+    pub fn is_speaking(&self) -> bool {
+        self.speech.is_some()
     }
 }
 
@@ -94,8 +106,8 @@ fn hush_when_needed(
         voice.last = None;
         voice.until_phrase = random(TALK_EVERY);
     }
-    if (turned_off || swapped) && voice.speech.take().is_some() {
-        win32::stop_sound();
+    if turned_off || swapped || voice.volume == 0 {
+        voice.speech = None;
     }
 }
 
@@ -108,7 +120,7 @@ fn start_phrase(
     mut voice: ResMut<Voice>,
 ) {
     let requested = requests.read().count() > 0;
-    if pets.is_empty() || characters.is_loading() {
+    if pets.is_empty() || characters.is_loading() || voice.volume == 0 {
         return;
     }
     if !requested {
@@ -131,40 +143,57 @@ fn start_phrase(
     let path = folder(&speaker).join(format!("{phrase}.{EXTENSION}"));
     voice.last = Some(phrase);
     let (sender, receiver) = channel();
-    voice.speech = Some(Speech::Loading(Mutex::new(receiver)));
-    std::thread::spawn(move || {
-        let Some(levels) = fs::read(&path).ok().and_then(|data| loudness(&data)) else {
-            warn!("No es un .wav PCM de 16 bits: {}", path.display());
-            return;
-        };
-        // Si ya nadie espera la frase, no debe sonar.
-        if sender.send(levels).is_ok() && !win32::play_sound(&path) {
-            warn!("No se pudo reproducir {}", path.display());
-        }
-    });
+    voice.speech = Some(Speech::Loading(path.clone(), Mutex::new(receiver)));
+    std::thread::spawn(
+        move || match fs::read(&path).ok().and_then(|data| loudness(&data)) {
+            Some(levels) => {
+                let _ = sender.send(levels);
+            }
+            None => warn!("No es un .wav PCM de 16 bits: {}", path.display()),
+        },
+    );
 }
 
-fn follow_phrase(time: Res<Time>, mut voice: ResMut<Voice>) {
+fn follow_phrase(time: Res<Time>, mut voice: ResMut<Voice>, mut volume: Local<u8>) {
     let mut target = 0.0;
     let next = match voice.speech.take() {
-        Some(Speech::Loading(receiver)) => {
+        Some(Speech::Loading(path, receiver)) => {
             let answer = receiver
                 .lock()
                 .map_or(Err(TryRecvError::Disconnected), |inner| inner.try_recv());
             match answer {
-                Ok(levels) => Some(Speech::Playing {
-                    levels,
-                    elapsed: 0.0,
-                }),
-                Err(TryRecvError::Empty) => Some(Speech::Loading(receiver)),
+                Ok(levels) => match Sound::play(&path, voice.volume) {
+                    Ok(sound) => Some(Speech::Playing {
+                        sound,
+                        levels,
+                        elapsed: 0.0,
+                    }),
+                    Err(error) => {
+                        warn!("No se pudo reproducir {}: {error}", path.display());
+                        None
+                    }
+                },
+                Err(TryRecvError::Empty) => Some(Speech::Loading(path, receiver)),
                 Err(TryRecvError::Disconnected) => None,
             }
         }
-        Some(Speech::Playing { levels, elapsed }) => {
+        Some(Speech::Playing {
+            sound,
+            levels,
+            elapsed,
+        }) => {
             let elapsed = elapsed + time.delta_secs();
             let level = levels.get((elapsed / LEVEL_SECONDS) as usize).copied();
             target = level.unwrap_or(0.0);
-            level.map(|_| Speech::Playing { levels, elapsed })
+            if *volume != voice.volume && sound.set_volume(voice.volume).is_ok() {
+                *volume = voice.volume;
+            }
+            let length = levels.len() as f32 * LEVEL_SECONDS;
+            (elapsed < length + TAIL_SECONDS).then_some(Speech::Playing {
+                sound,
+                levels,
+                elapsed,
+            })
         }
         None => None,
     };

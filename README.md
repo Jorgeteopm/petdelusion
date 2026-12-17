@@ -28,6 +28,16 @@ pueden apagar desde el menú.
 En reposo sigue el cursor con la mirada por todo el escritorio. **Forzar reposo**, en
 el menú, lo deja así en su sitio hasta que se desactive o se elija una animación.
 
+Un personaje puede tener su propia carpeta, `assets\models\<personaje>`, con su `.vrm`
+y las animaciones `.vrma` que solo sirven para él. Si una se llama `idle` o
+`<personaje>_idle`, será su pose de reposo.
+
+Una animación puede tener sonido de fondo: basta con poner junto a ella un audio con
+el mismo nombre (`baile.vrma` y `baile.mp3`) o darle su propia carpeta,
+`assets\animations\<animación>`, con el `.vrma` y un audio. Sirven `.mp3`, `.m4a`,
+`.ogg`, `.flac` y `.wav`. El volumen de la música y el de las frases se eligen en el
+menú **Volumen**.
+
 También puede hablar: si hay audios `.wav` (PCM de 16 bits) en
 `assets\phrases\<personaje>`, dice uno al azar cada cierto tiempo.
 

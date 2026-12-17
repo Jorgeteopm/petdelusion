@@ -11,7 +11,7 @@ try {
     Copy-Item target\release\desktop-pet.exe (Join-Path $Destination 'DesktopPet.exe') -Force
     # /E agrega y actualiza, pero no borra lo que se haya importado en el destino.
     # `voices` solo sirve para crear las frases; la app no la usa.
-    robocopy assets (Join-Path $Destination 'assets') /E /XF 'bashful(1).vrma' /XD (Join-Path $PSScriptRoot 'assets\voices') /NJH /NJS /NP /NDL /NFL
+    robocopy assets (Join-Path $Destination 'assets') /E /XF 'bashful(1).vrma' '*.blend*' /XD (Join-Path $PSScriptRoot 'assets\voices') /NJH /NJS /NP /NDL /NFL
     if ($LASTEXITCODE -ge 8) { throw 'No se pudieron copiar los personajes o las animaciones.' }
     $global:LASTEXITCODE = 0
 }
